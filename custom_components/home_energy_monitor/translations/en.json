@@ -15,7 +15,8 @@
           "heat_pump_power": "Heat pump power",
           "ev_power": "Car charger power",
           "price_import": "Electricity price (import)",
-          "price_export": "Feed-in price (export)"
+          "price_export": "Feed-in price (export)",
+          "extra_power": "Other devices"
         },
         "data_description": {
           "grid_power": "Net grid power (positive = importing). If you have separate import and export sensors, put the import sensor here.",
@@ -28,7 +29,8 @@
           "heat_pump_power": "Power used by the heat pump.",
           "ev_power": "Power used by the EV charger.",
           "price_import": "Sensor with the current all-in price per kWh (€/kWh, c€/kWh or €/MWh are converted automatically).",
-          "price_export": "Sensor with the current price you receive per exported kWh."
+          "price_export": "Sensor with the current price you receive per exported kWh.",
+          "extra_power": "Power sensors of devices to show separately within Other, such as smart plugs. You can pick several."
         }
       }
     },
@@ -56,7 +58,8 @@
           "heat_pump_power": "Heat pump power",
           "ev_power": "Car charger power",
           "price_import": "Electricity price (import)",
-          "price_export": "Feed-in price (export)"
+          "price_export": "Feed-in price (export)",
+          "extra_power": "Other devices"
         },
         "data_description": {
           "grid_power": "Net grid power (positive = importing). If you have separate import and export sensors, put the import sensor here.",
@@ -69,7 +72,8 @@
           "heat_pump_power": "Power used by the heat pump.",
           "ev_power": "Power used by the EV charger.",
           "price_import": "Sensor with the current all-in price per kWh (€/kWh, c€/kWh or €/MWh are converted automatically).",
-          "price_export": "Sensor with the current price you receive per exported kWh."
+          "price_export": "Sensor with the current price you receive per exported kWh.",
+          "extra_power": "Power sensors of devices to show separately within Other, such as smart plugs. You can pick several."
         }
       }
     },
@@ -88,6 +92,9 @@
       },
       "quarter_peak": {
         "name": "Current quarter-hour peak"
+      },
+      "quarter_projected": {
+        "name": "Expected quarter-hour peak"
       },
       "month_peak": {
         "name": "Monthly peak (capacity tariff)"
@@ -175,6 +182,15 @@
       },
       "other_cost_today": {
         "name": "Other consumers cost today"
+      },
+      "extra_energy": {
+        "name": "{device} energy"
+      },
+      "extra_today": {
+        "name": "{device} energy today"
+      },
+      "extra_cost_today": {
+        "name": "{device} cost today"
       }
     }
   }

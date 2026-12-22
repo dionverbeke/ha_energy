@@ -15,7 +15,8 @@
           "heat_pump_power": "Vermogen warmtepomp",
           "ev_power": "Vermogen laadpaal",
           "price_import": "Elektriciteitsprijs (afname)",
-          "price_export": "Injectieprijs"
+          "price_export": "Injectieprijs",
+          "extra_power": "Overige toestellen"
         },
         "data_description": {
           "grid_power": "Netto vermogen van/naar het net (positief = afname). Heb je aparte afname- en injectiesensoren, kies hier de afnamesensor.",
@@ -28,7 +29,8 @@
           "heat_pump_power": "Verbruik van de warmtepomp.",
           "ev_power": "Verbruik van de laadpaal.",
           "price_import": "Sensor met de huidige all-in prijs per kWh (€/kWh, c€/kWh of €/MWh worden automatisch omgerekend).",
-          "price_export": "Sensor met de huidige vergoeding per geïnjecteerde kWh."
+          "price_export": "Sensor met de huidige vergoeding per geïnjecteerde kWh.",
+          "extra_power": "Vermogensensoren van toestellen die je apart wilt zien binnen Overig, zoals slimme stekkers. Je kunt er meerdere kiezen."
         }
       }
     },
@@ -56,7 +58,8 @@
           "heat_pump_power": "Vermogen warmtepomp",
           "ev_power": "Vermogen laadpaal",
           "price_import": "Elektriciteitsprijs (afname)",
-          "price_export": "Injectieprijs"
+          "price_export": "Injectieprijs",
+          "extra_power": "Overige toestellen"
         },
         "data_description": {
           "grid_power": "Netto vermogen van/naar het net (positief = afname). Heb je aparte afname- en injectiesensoren, kies hier de afnamesensor.",
@@ -69,7 +72,8 @@
           "heat_pump_power": "Verbruik van de warmtepomp.",
           "ev_power": "Verbruik van de laadpaal.",
           "price_import": "Sensor met de huidige all-in prijs per kWh (€/kWh, c€/kWh of €/MWh worden automatisch omgerekend).",
-          "price_export": "Sensor met de huidige vergoeding per geïnjecteerde kWh."
+          "price_export": "Sensor met de huidige vergoeding per geïnjecteerde kWh.",
+          "extra_power": "Vermogensensoren van toestellen die je apart wilt zien binnen Overig, zoals slimme stekkers. Je kunt er meerdere kiezen."
         }
       }
     },
@@ -88,6 +92,9 @@
       },
       "quarter_peak": {
         "name": "Huidige kwartierpiek"
+      },
+      "quarter_projected": {
+        "name": "Verwachte kwartierpiek"
       },
       "month_peak": {
         "name": "Maandpiek (capaciteitstarief)"
@@ -175,6 +182,15 @@
       },
       "other_cost_today": {
         "name": "Kosten overige verbruikers vandaag"
+      },
+      "extra_energy": {
+        "name": "Energie {device}"
+      },
+      "extra_today": {
+        "name": "Energie {device} vandaag"
+      },
+      "extra_cost_today": {
+        "name": "Kosten {device} vandaag"
       }
     }
   }

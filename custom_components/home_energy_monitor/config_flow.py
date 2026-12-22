@@ -25,6 +25,7 @@ from .const import (
     CONF_BATTERY_INVERT,
     CONF_BATTERY_SOC,
     CONF_EV,
+    CONF_EXTRA,
     CONF_GRID,
     CONF_GRID_EXPORT,
     CONF_GRID_INVERT,
@@ -37,6 +38,11 @@ from .const import (
 
 _POWER = EntitySelector(
     EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.POWER)
+)
+_POWER_LIST = EntitySelector(
+    EntitySelectorConfig(
+        domain="sensor", device_class=SensorDeviceClass.POWER, multiple=True
+    )
 )
 _SOC = EntitySelector(
     EntitySelectorConfig(domain="sensor", device_class=SensorDeviceClass.BATTERY)
@@ -54,6 +60,7 @@ SCHEMA = vol.Schema(
         vol.Optional(CONF_BATTERY_SOC): _SOC,
         vol.Optional(CONF_HEAT_PUMP): _POWER,
         vol.Optional(CONF_EV): _POWER,
+        vol.Optional(CONF_EXTRA): _POWER_LIST,
         vol.Optional(CONF_PRICE_IMPORT): _ANY_SENSOR,
         vol.Optional(CONF_PRICE_EXPORT): _ANY_SENSOR,
     }
@@ -72,6 +79,10 @@ def _validate(data: dict[str, Any]) -> dict[str, str]:
         if entity_id in seen:
             errors[key] = "duplicate_sensor"
         seen[entity_id] = key
+    for entity_id in data.get(CONF_EXTRA) or []:
+        if entity_id in seen:
+            errors[CONF_EXTRA] = "duplicate_sensor"
+        seen[entity_id] = CONF_EXTRA
     if data.get(CONF_PRICE_EXPORT) and not data.get(CONF_PRICE_IMPORT):
         errors[CONF_PRICE_EXPORT] = "export_without_import"
     return errors

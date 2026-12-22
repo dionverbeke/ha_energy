@@ -72,6 +72,13 @@ def test_submeters_clamped_to_house():
     assert f.heat_pump == 1000 and f.ev == 0 and f.other == 0
 
 
+def test_split_other():
+    assert calc.split_other(500, {"a": 100, "b": -5}) == {"a": 100, "b": 0}
+    assert calc.split_other(300, {"a": 400, "b": 200}) == pytest.approx({"a": 200, "b": 100})
+    assert calc.split_other(0, {"a": 50}) == {"a": 0}
+    assert calc.split_other(100, {}) == {}
+
+
 def test_units():
     assert calc.to_watts(2.5, "kW") == 2500
     assert calc.to_watts(300, "W") == 300

@@ -20,12 +20,20 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .calc import Flows, PowerSnapshot, compute_flows, to_eur_per_kwh, to_watts
+from .calc import (
+    Flows,
+    PowerSnapshot,
+    compute_flows,
+    split_other,
+    to_eur_per_kwh,
+    to_watts,
+)
 from .const import (
     CONF_BATTERY,
     CONF_BATTERY_INVERT,
     CONF_BATTERY_SOC,
     CONF_EV,
+    CONF_EXTRA,
     CONF_GRID,
     CONF_GRID_EXPORT,
     CONF_GRID_INVERT,
@@ -89,6 +97,11 @@ class EnergyEngine:
         self.price_import: float | None = None
         self.price_export: float | None = None
         self.battery_soc: float | None = None
+        # Individually measured devices inside "other": entity_id -> W
+        self.extra_ids: list[str] = list(conf.get(CONF_EXTRA) or [])
+        self.extras: dict[str, float] = {}
+        # When the grid sensor last reported a valid value
+        self.measured_at: datetime | None = None
 
         # entity_ids of our own sensors, keyed by sensor key (handed to the card)
         self.entity_ids: dict[str, str] = {}
@@ -174,7 +187,7 @@ class EnergyEngine:
                 CONF_PRICE_EXPORT,
             )
             if self.conf.get(k)
-        ]
+        ] + self.extra_ids
         self._unsubs.append(
             async_track_state_change_event(self.hass, sources, self._on_source_change)
         )
@@ -224,6 +237,9 @@ class EnergyEngine:
         self._rollover(local)
         self._read_sources()
         self.flows = compute_flows(self.snapshot)
+        self.extras = split_other(
+            self.flows.other, {e: self._entity_power(e) for e in self.extra_ids}
+        )
         self._last_update = now
 
     def _add(self, key: str, value: float) -> None:
@@ -235,6 +251,11 @@ class EnergyEngine:
         f = self.flows
         for key in ENERGY_KEYS:
             self._add(key, getattr(f, key) / 1000.0 * hours)
+        for entity_id, watts in self.extras.items():
+            kwh = watts / 1000.0 * hours
+            self._add(f"extra:{entity_id}", kwh)
+            if self.price_import is not None:
+                self._add(f"extra_cost:{entity_id}", kwh * f.grid_share * self.price_import)
 
         if self.price_import is not None:
             price = self.price_import
@@ -273,6 +294,8 @@ class EnergyEngine:
             self.quarter_kwh = 0.0
 
     def _read_sources(self) -> None:
+        if self._number(CONF_GRID) is not None:
+            self.measured_at = self.hass.states.get(self.conf[CONF_GRID]).last_reported
         grid = self._power(CONF_GRID)
         if self.has(CONF_GRID_EXPORT):
             grid -= self._power(CONF_GRID_EXPORT)
@@ -296,8 +319,23 @@ class EnergyEngine:
 
     def _number(self, key: str) -> float | None:
         entity_id = self.conf.get(key)
-        if not entity_id:
-            return None
+        return self._entity_number(entity_id) if entity_id else None
+
+    def _entity_power(self, entity_id: str) -> float:
+        value = self._entity_number(entity_id)
+        if value is None:
+            return 0.0
+        state = self.hass.states.get(entity_id)
+        return to_watts(value, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+
+    def name_of(self, entity_id: str) -> str:
+        """Friendly name of a source sensor (falls back to its entity id)."""
+        state = self.hass.states.get(entity_id)
+        if state:
+            return state.name
+        return entity_id.split(".", 1)[-1].replace("_", " ").capitalize()
+
+    def _entity_number(self, entity_id: str) -> float | None:
         state = self.hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
             return None
@@ -346,3 +384,12 @@ class EnergyEngine:
 
     def quarter_kw(self) -> float:
         return self.quarter_kwh * 4
+
+    def projected_quarter_kw(self) -> float:
+        """Where this quarter hour ends up if the current grid import continues."""
+        start = dt_util.parse_datetime(self.quarter_start) if self.quarter_start else None
+        if start is None or self._last_update is None:
+            return self.quarter_kw()
+        elapsed = (self._last_update - start).total_seconds()
+        remaining_h = min(max(900 - elapsed, 0), 900) / 3600
+        return (self.quarter_kwh + self.flows.grid_import / 1000.0 * remaining_h) * 4

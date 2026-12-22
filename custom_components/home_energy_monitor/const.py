@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "home_energy_monitor"
-VERSION = "1.0.0"
+VERSION = "1.2.0"
 
 CARD_URL = f"/{DOMAIN}/home-energy-card.js"
 
@@ -19,6 +19,7 @@ CONF_BATTERY_INVERT = "battery_invert"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_HEAT_PUMP = "heat_pump_power"
 CONF_EV = "ev_power"
+CONF_EXTRA = "extra_power"  # list of sensors shown as a breakdown of "other"
 CONF_PRICE_IMPORT = "price_import"
 CONF_PRICE_EXPORT = "price_export"
 

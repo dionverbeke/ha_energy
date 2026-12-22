@@ -135,6 +135,16 @@ SENSORS: tuple[HomeEnergySensorDescription, ...] = (
         fast=True,
     ),
     HomeEnergySensorDescription(
+        key="quarter_projected",
+        translation_key="quarter_projected",
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        suggested_display_precision=2,
+        value_fn=lambda e: round(e.projected_quarter_kw(), 3),
+        fast=True,
+    ),
+    HomeEnergySensorDescription(
         key="month_peak",
         translation_key="month_peak",
         device_class=SensorDeviceClass.POWER,
@@ -204,6 +214,42 @@ SENSORS: tuple[HomeEnergySensorDescription, ...] = (
 )
 
 
+def _extra_sensors(entity_id: str, priced: bool) -> list[HomeEnergySensorDescription]:
+    """Sensors for one individually measured device inside "other"."""
+    energy, cost = f"extra:{entity_id}", f"extra_cost:{entity_id}"
+    out = [
+        HomeEnergySensorDescription(
+            key=f"{energy}:energy",
+            translation_key="extra_energy",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=2,
+            value_fn=lambda e: round(e.total_value(energy), 4),
+        ),
+        HomeEnergySensorDescription(
+            key=f"{energy}:today",
+            translation_key="extra_today",
+            device_class=SensorDeviceClass.ENERGY,
+            state_class=SensorStateClass.TOTAL_INCREASING,
+            native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+            suggested_display_precision=2,
+            value_fn=lambda e: round(e.today_value(energy), 4),
+        ),
+    ]
+    if priced:
+        out.append(
+            HomeEnergySensorDescription(
+                key=f"{energy}:cost_today",
+                translation_key="extra_cost_today",
+                device_class=SensorDeviceClass.MONETARY,
+                suggested_display_precision=2,
+                value_fn=lambda e: round(e.today_value(cost), 4),
+            )
+        )
+    return out
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: HomeEnergyConfigEntry,
@@ -221,8 +267,16 @@ async def async_setup_entry(
     entities: list[HomeEnergySensor] = []
     for desc in SENSORS:
         if all(_REQ[r](engine) for r in desc.requires):
-            cls = HousePowerSensor if desc.key == "house_power" else HomeEnergySensor
+            cls = {
+                "house_power": HousePowerSensor,
+                "month_peak": MonthPeakSensor,
+            }.get(desc.key, HomeEnergySensor)
             entities.append(cls(engine, entry.entry_id, device, desc))
+    for entity_id in engine.extra_ids:
+        for desc in _extra_sensors(entity_id, engine.has_prices):
+            sensor = HomeEnergySensor(engine, entry.entry_id, device, desc)
+            sensor._attr_translation_placeholders = {"device": engine.name_of(entity_id)}
+            entities.append(sensor)
     async_add_entities(entities)
 
 
@@ -265,6 +319,14 @@ class HomeEnergySensor(SensorEntity):
         return self.entity_description.value_fn(self._engine)
 
 
+class MonthPeakSensor(HomeEnergySensor):
+    """Monthly peak, with the start of the quarter hour in which it happened."""
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"quarter_start": self._engine.month_peak_start}
+
+
 class HousePowerSensor(HomeEnergySensor):
     """House power, carrying all live flows as attributes for the dashboard card."""
 
@@ -276,6 +338,28 @@ class HousePowerSensor(HomeEnergySensor):
         e = self._engine
         return {
             "flows": e.flows.as_dict(),
+            "measured_at": e.measured_at.isoformat() if e.measured_at else None,
+            "today": {
+                k: round(e.today_value(k), 3)
+                for k in (
+                    "house",
+                    "heat_pump",
+                    "ev",
+                    "other",
+                    "solar_to_home",
+                    "battery_to_home",
+                    "grid_to_home",
+                )
+            },
+            "extras": [
+                {
+                    "entity": entity_id,
+                    "name": e.name_of(entity_id),
+                    "power": round(e.extras.get(entity_id, 0.0), 1),
+                    "today": round(e.today_value(f"extra:{entity_id}"), 2),
+                }
+                for entity_id in e.extra_ids
+            ],
             "grid_power": round(e.snapshot.grid, 1),
             "battery_power": round(e.snapshot.battery, 1),
             "battery_soc": e.battery_soc,
