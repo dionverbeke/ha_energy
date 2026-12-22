@@ -339,6 +339,7 @@ class HousePowerSensor(HomeEnergySensor):
         return {
             "flows": e.flows.as_dict(),
             "measured_at": e.measured_at.isoformat() if e.measured_at else None,
+            "reported": dict(e.reported),
             "today": {
                 k: round(e.today_value(k), 3)
                 for k in (
@@ -355,6 +356,7 @@ class HousePowerSensor(HomeEnergySensor):
                 {
                     "entity": entity_id,
                     "name": e.name_of(entity_id),
+                    "reported": e.extras_reported.get(entity_id),
                     "power": round(e.extras.get(entity_id, 0.0), 1),
                     "today": round(e.today_value(f"extra:{entity_id}"), 2),
                 }
