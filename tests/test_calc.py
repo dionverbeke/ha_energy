@@ -72,6 +72,32 @@ def test_submeters_clamped_to_house():
     assert f.heat_pump == 1000 and f.ev == 0 and f.other == 0
 
 
+@pytest.mark.parametrize("missing", ["grid", "solar", "battery"])
+def test_missing_source_makes_house_unknown(missing):
+    values = {"grid": 3000, "solar": 500, "battery": -1000, "heat_pump": 800, "ev": 0}
+    f = compute(S(**{**values, missing: None}))
+    assert f.house is None and f.other is None and f.grid_to_home is None
+    assert f.grid_share is None
+    # What is measured directly stays known
+    assert f.heat_pump == 800 and f.ev == 0
+    assert f.grid_import == (None if missing == "grid" else 3000)
+    assert f.solar == (None if missing == "solar" else 500)
+    assert f.battery_charge == (None if missing == "battery" else 1000)
+    assert f.as_dict()["house"] is None
+
+
+def test_missing_car_is_not_counted_as_other():
+    f = compute(S(grid=8000, heat_pump=400, ev=None))
+    assert f.house == 8000 and f.grid_to_home == 8000 and f.heat_pump == 400
+    assert f.ev is None and f.other is None
+
+
+def test_missing_heat_pump_is_not_counted_as_other():
+    f = compute(S(grid=3000, heat_pump=None, ev=1000))
+    assert f.house == 3000 and f.ev == 1000
+    assert f.heat_pump is None and f.other is None
+
+
 def test_split_other():
     assert calc.split_other(500, {"a": 100, "b": -5}) == {"a": 100, "b": 0}
     assert calc.split_other(300, {"a": 400, "b": 200}) == pytest.approx({"a": 200, "b": 100})

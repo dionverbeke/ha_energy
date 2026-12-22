@@ -87,6 +87,7 @@ The lifetime kWh sensors work in **Settings → Dashboards → Energy**: add *He
 - House consumption = solar + grid + battery (grid positive = import, battery positive = discharge).
 - Solar goes to the house first, then the battery, the rest is exported. The battery feeds the house before the grid. The grid supplies whatever is still missing.
 - Energy is integrated from power every time a source sensor changes (and at least every 10 s). Gaps longer than 5 minutes (e.g. while Home Assistant is restarting) are skipped rather than guessed.
+- A sensor that becomes unavailable keeps its last value for 60 seconds. After that it is unknown, not 0 W: without grid, solar or battery the house and "other" are unknown, without heat pump or car only that device and "other" are. Unknown power is not added to the totals. An unavailable solar sensor does count as 0 W while the sun is below the horizon, because many inverters switch off at night.
 - Capacity tariff: grid import is averaged per quarter hour (:00, :15, :30, :45); the highest quarter of the month is the monthly peak. Fluvius bills a minimum of 2.5 kW.
 - Totals survive restarts. Live sensors update every 10 s and totals every 60 s, to keep the database small.
 

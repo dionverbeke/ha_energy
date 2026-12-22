@@ -44,6 +44,11 @@ _REQ: dict[str, Callable[[EnergyEngine], bool]] = {
 }
 
 
+def _round(value: float | None, digits: int = 1) -> float | None:
+    """Round, keeping None (unknown) as it is."""
+    return None if value is None else round(value, digits)
+
+
 @dataclass(frozen=True, kw_only=True)
 class HomeEnergySensorDescription(SensorEntityDescription):
     value_fn: Callable[[EnergyEngine], Any]
@@ -110,7 +115,7 @@ SENSORS: tuple[HomeEnergySensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfPower.WATT,
         suggested_display_precision=0,
-        value_fn=lambda e: round(e.flows.house, 1),
+        value_fn=lambda e: _round(e.flows.house),
         fast=True,
     ),
     HomeEnergySensorDescription(
@@ -120,7 +125,7 @@ SENSORS: tuple[HomeEnergySensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfPower.WATT,
         suggested_display_precision=0,
-        value_fn=lambda e: round(e.flows.other, 1),
+        value_fn=lambda e: _round(e.flows.other),
         fast=True,
     ),
     # --- capacity tariff (Flanders: monthly peak of 15-min average import) ---
@@ -141,7 +146,7 @@ SENSORS: tuple[HomeEnergySensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         suggested_display_precision=2,
-        value_fn=lambda e: round(e.projected_quarter_kw(), 3),
+        value_fn=lambda e: _round(e.projected_quarter_kw(), 3),
         fast=True,
     ),
     HomeEnergySensorDescription(
@@ -357,13 +362,13 @@ class HousePowerSensor(HomeEnergySensor):
                     "entity": entity_id,
                     "name": e.name_of(entity_id),
                     "reported": e.extras_reported.get(entity_id),
-                    "power": round(e.extras.get(entity_id, 0.0), 1),
+                    "power": _round(e.extras.get(entity_id)),
                     "today": round(e.today_value(f"extra:{entity_id}"), 2),
                 }
                 for entity_id in e.extra_ids
             ],
-            "grid_power": round(e.snapshot.grid, 1),
-            "battery_power": round(e.snapshot.battery, 1),
+            "grid_power": _round(e.snapshot.grid),
+            "battery_power": _round(e.snapshot.battery),
             "battery_soc": e.battery_soc,
             "price_import": e.price_import,
             "price_export": e.price_export,

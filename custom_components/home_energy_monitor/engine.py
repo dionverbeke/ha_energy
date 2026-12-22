@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
+import math
 from typing import Any
 
 from homeassistant.const import (
@@ -43,6 +44,7 @@ from .const import (
     CONF_SOLAR,
     DOMAIN,
     FAST_INTERVAL_S,
+    HOLD_S,
     MAX_GAP_S,
     SLOW_INTERVAL_S,
     STORAGE_VERSION,
@@ -92,7 +94,12 @@ class EnergyEngine:
         self.quarter_start: str | None = None
         self.quarter_kwh: float = 0.0
 
-        self.snapshot = PowerSnapshot()
+        # Nothing has been read yet, so start as unknown instead of 0 W
+        self.snapshot = PowerSnapshot(
+            grid=None, solar=None, battery=None, heat_pump=None, ev=None
+        )
+        # Last valid power per source and when it was seen: entity_id -> (W, time)
+        self._last_valid: dict[str, tuple[float, datetime]] = {}
         self.flows: Flows = compute_flows(self.snapshot)
         self.price_import: float | None = None
         self.price_export: float | None = None
@@ -238,11 +245,18 @@ class EnergyEngine:
             if 0 < dt <= MAX_GAP_S:
                 self._accumulate(dt / 3600.0)
         self._rollover(local)
-        self._read_sources()
+        self._read_sources(now)
         self.flows = compute_flows(self.snapshot)
-        self.extras = split_other(
-            self.flows.other, {e: self._entity_power(e) for e in self.extra_ids}
-        )
+        # Devices without a valid value are left out, not counted as 0 W
+        measured = {
+            e: watts
+            for e in self.extra_ids
+            if (watts := self._entity_power(e, now)) is not None
+        }
+        if self.flows.other is None:
+            self.extras = {e: max(watts, 0.0) for e, watts in measured.items()}
+        else:
+            self.extras = split_other(self.flows.other, measured)
         self._last_update = now
 
     def _add(self, key: str, value: float) -> None:
@@ -250,29 +264,36 @@ class EnergyEngine:
         self.today[key] = self.today.get(key, 0.0) + value
 
     def _accumulate(self, hours: float) -> None:
-        """Add energy/cost for the elapsed period using the flows that held during it."""
-        f = self.flows
-        for key in ENERGY_KEYS:
-            self._add(key, getattr(f, key) / 1000.0 * hours)
-        for entity_id, watts in self.extras.items():
-            kwh = watts / 1000.0 * hours
-            self._add(f"extra:{entity_id}", kwh)
-            if self.price_import is not None:
-                self._add(f"extra_cost:{entity_id}", kwh * f.grid_share * self.price_import)
+        """Add energy/cost for the elapsed period using the flows that held during it.
 
-        if self.price_import is not None:
-            price = self.price_import
-            self._add("import_cost", f.grid_import / 1000.0 * hours * price)
-            # Each consumer pays for the share of its power that came from the grid.
-            share = f.grid_share
-            self._add("heat_pump_cost", f.heat_pump / 1000.0 * hours * share * price)
-            self._add("ev_cost", f.ev / 1000.0 * hours * share * price)
-            self._add("other_cost", f.other / 1000.0 * hours * share * price)
-        if self.price_export is not None:
-            self._add("export_revenue", f.grid_export / 1000.0 * hours * self.price_export)
+        Unknown flows (None) are skipped, so an unavailable source never ends up
+        as use by something else.
+        """
+        f = self.flows
+        share = f.grid_share
+        price = self.price_import
+
+        def add_flow(key: str, watts: float | None, factor: float | None = 1.0) -> None:
+            if watts is not None and factor is not None:
+                self._add(key, watts / 1000.0 * hours * factor)
+
+        for key in ENERGY_KEYS:
+            add_flow(key, getattr(f, key))
+        for entity_id, watts in self.extras.items():
+            add_flow(f"extra:{entity_id}", watts)
+
+        add_flow("import_cost", f.grid_import, price)
+        add_flow("export_revenue", f.grid_export, self.price_export)
+        # Each consumer pays for the share of its power that came from the grid.
+        grid_price = None if price is None or share is None else price * share
+        add_flow("heat_pump_cost", f.heat_pump, grid_price)
+        add_flow("ev_cost", f.ev, grid_price)
+        add_flow("other_cost", f.other, grid_price)
+        for entity_id, watts in self.extras.items():
+            add_flow(f"extra_cost:{entity_id}", watts, grid_price)
 
         # Capacity tariff: average import power per quarter hour.
-        self.quarter_kwh += f.grid_import / 1000.0 * hours
+        self.quarter_kwh += (f.grid_import or 0.0) / 1000.0 * hours
         quarter_kw = self.quarter_kwh * 4
         if quarter_kw > self.month_peak_kw:
             self.month_peak_kw = quarter_kw
@@ -296,7 +317,7 @@ class EnergyEngine:
             self.quarter_start = q_iso
             self.quarter_kwh = 0.0
 
-    def _read_sources(self) -> None:
+    def _read_sources(self, now: datetime) -> None:
         if self._number(CONF_GRID) is not None:
             self.measured_at = self.hass.states.get(self.conf[CONF_GRID]).last_reported
         self.reported = {
@@ -311,22 +332,29 @@ class EnergyEngine:
             if self.has(key)
         }
         self.extras_reported = {e: self._last_reported(e) for e in self.extra_ids}
-        grid = self._power(CONF_GRID)
-        if self.has(CONF_GRID_EXPORT):
-            grid -= self._power(CONF_GRID_EXPORT)
-        if self.conf.get(CONF_GRID_INVERT):
+        grid = self._power(CONF_GRID, now)
+        grid_export = self._power(CONF_GRID_EXPORT, now)
+        grid = None if grid is None or grid_export is None else grid - grid_export
+        if grid is not None and self.conf.get(CONF_GRID_INVERT):
             grid = -grid
 
-        battery = self._power(CONF_BATTERY)
-        if self.conf.get(CONF_BATTERY_INVERT):
+        solar = self._power(CONF_SOLAR, now)
+        if solar is None:
+            # Many inverters go offline at night; without sun it really is 0 W
+            sun = self.hass.states.get("sun.sun")
+            if sun is not None and sun.state == "below_horizon":
+                solar = 0.0
+
+        battery = self._power(CONF_BATTERY, now)
+        if battery is not None and self.conf.get(CONF_BATTERY_INVERT):
             battery = -battery
 
         self.snapshot = PowerSnapshot(
             grid=grid,
-            solar=self._power(CONF_SOLAR),
+            solar=solar,
             battery=battery,
-            heat_pump=self._power(CONF_HEAT_PUMP),
-            ev=self._power(CONF_EV),
+            heat_pump=self._power(CONF_HEAT_PUMP, now),
+            ev=self._power(CONF_EV, now),
         )
         self.price_import = self._price(CONF_PRICE_IMPORT)
         self.price_export = self._price(CONF_PRICE_EXPORT)
@@ -342,12 +370,18 @@ class EnergyEngine:
             return None
         return self.hass.states.get(entity_id).last_reported.isoformat()
 
-    def _entity_power(self, entity_id: str) -> float:
+    def _entity_power(self, entity_id: str, now: datetime) -> float | None:
+        """Power in W; the last valid value during a short dropout, then None."""
         value = self._entity_number(entity_id)
         if value is None:
-            return 0.0
+            last = self._last_valid.get(entity_id)
+            if last and (now - last[1]).total_seconds() <= HOLD_S:
+                return last[0]
+            return None
         state = self.hass.states.get(entity_id)
-        return to_watts(value, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+        watts = to_watts(value, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT))
+        self._last_valid[entity_id] = (watts, now)
+        return watts
 
     def name_of(self, entity_id: str) -> str:
         """Friendly name of a source sensor (falls back to its entity id)."""
@@ -361,19 +395,19 @@ class EnergyEngine:
         if state is None or state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE, ""):
             return None
         try:
-            return float(state.state)
+            value = float(state.state)
         except ValueError:
             return None
+        return value if math.isfinite(value) else None
 
     def _unit(self, key: str) -> str | None:
         state = self.hass.states.get(self.conf.get(key, ""))
         return state.attributes.get(ATTR_UNIT_OF_MEASUREMENT) if state else None
 
-    def _power(self, key: str) -> float:
-        value = self._number(key)
-        if value is None:
-            return 0.0
-        return to_watts(value, self._unit(key))
+    def _power(self, key: str, now: datetime) -> float | None:
+        """0 W for a source that isn't configured, None for one without a value."""
+        entity_id = self.conf.get(key)
+        return self._entity_power(entity_id, now) if entity_id else 0.0
 
     def _price(self, key: str) -> float | None:
         value = self._number(key)
@@ -406,8 +440,10 @@ class EnergyEngine:
     def quarter_kw(self) -> float:
         return self.quarter_kwh * 4
 
-    def projected_quarter_kw(self) -> float:
+    def projected_quarter_kw(self) -> float | None:
         """Where this quarter hour ends up if the current grid import continues."""
+        if self.flows.grid_import is None:
+            return None
         start = dt_util.parse_datetime(self.quarter_start) if self.quarter_start else None
         if start is None or self._last_update is None:
             return self.quarter_kw()

@@ -4,7 +4,7 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.4.1";
+const CARD_VERSION = "1.4.2";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 
@@ -15,7 +15,8 @@ const MAX_CIRCLES = 8; // separate devices drawn in the diagram; more stay in th
 const layout = (consumers) => {
   const n = consumers.length;
   const wide = n > 3;
-  const height = Math.max(321, 54 * (n - 1) + 103);
+  // Two columns need 66 per row, so lines fit between a label and the next circle
+  const height = Math.max(321, (wide ? 66 : 54) * (n - 1) + 103);
   const mid = (height - 23) / 2; // leaves room for the labels under the lowest circles
   const pos = {
     solar: [50, mid - 109],
@@ -28,6 +29,16 @@ const layout = (consumers) => {
     pos[key] = [wide && i % 2 ? 330 : 445, y];
   });
   return { pos, height, wide };
+};
+
+// Line from Home to a consumer in the two-column diagram. It goes up or down
+// between Home and the inner column, then crosses that column through the gap
+// under the inner device's label, so it never runs behind a circle or text.
+const consumerPath = ([hx, hy], [x, y]) => {
+  const outer = x > 400;
+  const cross = outer && y > 40 ? y + 20 : y; // nothing sits above the top one
+  const start = `M${hx} ${hy} C262 ${hy} 262 ${cross} 280 ${cross}`;
+  return outer ? `${start} L380 ${cross} C410 ${cross} 415 ${y} ${x} ${y}` : `${start} L${x} ${y}`;
 };
 
 // "1P_Licht_Garage Power" -> "Licht Garage"
@@ -143,7 +154,7 @@ const STYLE = `
   section { margin-top: 8px; }
   section.status { margin-top: 0; }
 
-  .flowbox { position: relative; width: 100%; max-width: 420px; margin: 0 auto; }
+  .flowbox { container-type: inline-size; position: relative; width: 100%; max-width: 420px; margin: 0 auto; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .track { fill: none; stroke: var(--divider-color, rgba(127,127,127,.25)); stroke-width: 1.5; }
   .line { fill: none; stroke-width: var(--w, 3); stroke-linecap: round; stroke-dasharray: 0.1 11;
@@ -172,7 +183,7 @@ const STYLE = `
   .age:empty { display: none; }
   .age.warn { color: var(--warning-color, #ffa600); }
   .node[data-entity] .lbl { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
-  @media (max-width: 450px) {
+  @container (max-width: 400px) {
     .node { transform: translate(-50%, -23px); }
     .circle { width: 46px; height: 46px; }
     .circle ha-icon { --mdc-icon-size: 14px; }
@@ -286,6 +297,7 @@ class HomeEnergyCard extends HTMLElement {
   }
 
   _power(w) {
+    if (w == null) return "–"; // unknown is not the same as 0 W
     const a = Math.abs(w || 0);
     return a < 1000 ? `${Math.round(a)} W` : `${this._num(a / 1000, a < 10000 ? 2 : 1)} kW`;
   }
@@ -383,9 +395,10 @@ class HomeEnergyCard extends HTMLElement {
         // Solar, grid and battery share a column, so solar -> battery curves around the grid
         let via = "L";
         if (id === "solar_to_battery") via = `Q${pos.grid[0] + 100} ${pos.grid[1]} `;
-        // Lines to the outer column bend around the circles in the inner column
-        else if (from === "home" && twoColumns && pos[to][0] > 400) via = `Q${pos.home[0] + 30} ${pos[to][1]} `;
-        const d = `M${pos[from].join(" ")} ${via}${pos[to].join(" ")}`;
+        const d =
+          from === "home" && twoColumns
+            ? consumerPath(pos.home, pos[to])
+            : `M${pos[from].join(" ")} ${via}${pos[to].join(" ")}`;
         return `<path class="track" d="${d}"/><path class="line idle" data-line="${id}" d="${d}" style="stroke:${color}"/>`;
       })
       .join("");
@@ -467,9 +480,11 @@ class HomeEnergyCard extends HTMLElement {
   }
 
   _renderStatus(a, f) {
-    const grid = a.grid_power || 0;
+    const grid = a.grid_power;
     const head =
-      grid > 50
+      grid == null
+        ? `${esc(this._name("grid"))}: ${this._t("no data")}`
+        : grid > 50
         ? `${this._t("Importing")} ${this._power(grid)}`
         : grid < -50
           ? `${this._t("Exporting")} ${this._power(grid)}`
@@ -512,17 +527,17 @@ class HomeEnergyCard extends HTMLElement {
     this._setLine("home_to_heat_pump", f.heat_pump);
     this._setLine("home_to_ev", f.ev);
     // Devices with their own circle are taken out of "other", so all circles add up to Home
-    let other = f.other || 0;
+    let other = f.other;
     (a.extras || []).slice(0, MAX_CIRCLES).forEach((x, i) => {
       other -= x.power;
       this._setLine(`home_to_x${i}`, x.power);
       this._setNode(`x${i}`, x.power);
     });
-    other = Math.max(0, other);
+    other = f.other == null ? null : Math.max(0, other);
     this._setLine("home_to_other", other);
 
-    const grid = a.grid_power || 0;
-    const bat = a.battery_power || 0;
+    const grid = a.grid_power;
+    const bat = a.battery_power;
     const cur = !a.currency || a.currency === "EUR" ? "€" : `${a.currency} `;
     this._setNode("solar", f.solar);
     this._setNode("grid", grid, {
@@ -544,7 +559,8 @@ class HomeEnergyCard extends HTMLElement {
     (a.extras || []).slice(0, MAX_CIRCLES).forEach((x, i) => (reported[`x${i}`] = x.reported));
     const newest = Object.values(reported).filter(Boolean)
       .sort((x, y) => new Date(y) - new Date(x))[0];
-    if (newest) reported.home = reported.other = newest;
+    reported.home = f.house == null ? null : newest;
+    reported.other = f.other == null ? null : newest;
     this._reported = reported;
     this._updateAges();
   }
@@ -647,7 +663,7 @@ class HomeEnergyCard extends HTMLElement {
             <span class="p">${this._power(x.power)}</span></div>
           <div class="bar"><i style="width:${pct(x.power)}%;background:${x.color}"></i></div></button>`
       );
-    const rest = Math.max(0, (f.other || 0) - extras.reduce((sum, x) => sum + x.power, 0));
+    const rest = f.other == null ? null : Math.max(0, f.other - extras.reduce((sum, x) => sum + x.power, 0));
     rows.push(
       `<div class="device"><div class="row muted"><span class="n">${this._t("Not measured separately")}</span>
         <span class="p">${this._power(rest)}</span></div></div>`
