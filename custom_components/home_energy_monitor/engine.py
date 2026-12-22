@@ -102,6 +102,9 @@ class EnergyEngine:
         self.extras: dict[str, float] = {}
         # When the grid sensor last reported a valid value
         self.measured_at: datetime | None = None
+        # Last report per diagram node / extra device (None = no valid value now)
+        self.reported: dict[str, str | None] = {}
+        self.extras_reported: dict[str, str | None] = {}
 
         # entity_ids of our own sensors, keyed by sensor key (handed to the card)
         self.entity_ids: dict[str, str] = {}
@@ -296,6 +299,18 @@ class EnergyEngine:
     def _read_sources(self) -> None:
         if self._number(CONF_GRID) is not None:
             self.measured_at = self.hass.states.get(self.conf[CONF_GRID]).last_reported
+        self.reported = {
+            node: self._last_reported(self.conf[key])
+            for node, key in (
+                ("grid", CONF_GRID),
+                ("solar", CONF_SOLAR),
+                ("battery", CONF_BATTERY),
+                ("heat_pump", CONF_HEAT_PUMP),
+                ("ev", CONF_EV),
+            )
+            if self.has(key)
+        }
+        self.extras_reported = {e: self._last_reported(e) for e in self.extra_ids}
         grid = self._power(CONF_GRID)
         if self.has(CONF_GRID_EXPORT):
             grid -= self._power(CONF_GRID_EXPORT)
@@ -320,6 +335,12 @@ class EnergyEngine:
     def _number(self, key: str) -> float | None:
         entity_id = self.conf.get(key)
         return self._entity_number(entity_id) if entity_id else None
+
+    def _last_reported(self, entity_id: str) -> str | None:
+        """When a source last reported, or None while it has no valid value."""
+        if self._entity_number(entity_id) is None:
+            return None
+        return self.hass.states.get(entity_id).last_reported.isoformat()
 
     def _entity_power(self, entity_id: str) -> float:
         value = self._entity_number(entity_id)

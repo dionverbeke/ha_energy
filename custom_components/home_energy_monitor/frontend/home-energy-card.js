@@ -4,7 +4,7 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.3.1";
+const CARD_VERSION = "1.4.0";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 
@@ -15,14 +15,17 @@ const MAX_CIRCLES = 8; // separate devices drawn in the diagram; more stay in th
 const layout = (consumers) => {
   const n = consumers.length;
   const wide = n > 3;
-  const height = wide ? Math.max(290, 48 * (n - 1) + 95) : 290;
-  const mid = height / 2;
-  const pos = wide
-    ? { solar: [145, mid - 103], grid: [45, mid], battery: [145, mid + 92], home: [240, mid] }
-    : { solar: [170, 42], grid: [55, 145], battery: [170, 237], home: [300, 145] };
+  const height = Math.max(321, 54 * (n - 1) + 103);
+  const mid = (height - 23) / 2; // leaves room for the labels under the lowest circles
+  const pos = {
+    solar: [50, mid - 109],
+    grid: [50, mid],
+    battery: [50, mid + 109],
+    home: [wide ? 200 : 245, mid],
+  };
   consumers.forEach((key, i) => {
-    const y = n > 1 ? 40 + (i * (height - 95)) / (n - 1) : mid;
-    pos[key] = [wide ? (i % 2 ? 350 : 445) : 440, y];
+    const y = n > 1 ? 40 + (i * (height - 103)) / (n - 1) : mid;
+    pos[key] = [wide && i % 2 ? 330 : 445, y];
   });
   return { pos, height };
 };
@@ -84,6 +87,7 @@ const PARTS = {
   ev: "Car today",
   peak: "Peak this month",
   measured: "Measurement time",
+  ages: "Time since last reading",
 };
 
 const NL = {
@@ -105,6 +109,7 @@ const NL = {
   "Used today": "Verbruikt vandaag", "Came from": "Kwam van", "Went to": "Ging naar",
   Measured: "Gemeten", "No new grid reading since": "Geen nieuwe netmeting sinds",
   "Not measured separately": "Niet apart gemeten",
+  "Time since last reading": "Tijd sinds laatste meting", ago: "geleden", "no data": "geen data",
   Title: "Titel", "Extra metrics (any sensor)": "Extra metingen (elke sensor)",
   "Hide these parts": "Verberg deze onderdelen", Names: "Namen", Icons: "Iconen",
   "House power sensor (optional, found automatically)": "Sensor vermogen huis (optioneel, wordt automatisch gevonden)",
@@ -162,6 +167,10 @@ const STYLE = `
   .sub:empty { display: none; }
   .lbl { margin-top: 1px; font-size: 10px; line-height: 13px; color: var(--secondary-text-color); white-space: nowrap;
          background: var(--ha-card-background, var(--card-background-color, #fff)); padding: 0 4px; border-radius: 4px; }
+  .age { font-size: 9px; line-height: 11px; color: var(--secondary-text-color); white-space: nowrap; font-variant-numeric: tabular-nums;
+         background: var(--ha-card-background, var(--card-background-color, #fff)); padding: 0 3px; border-radius: 4px; }
+  .age:empty { display: none; }
+  .age.warn { color: var(--warning-color, #ffa600); }
   .node[data-entity] .lbl { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 450px) {
     .node { transform: translate(-50%, -23px); }
@@ -371,7 +380,9 @@ class HomeEnergyCard extends HTMLElement {
       ...circles.map((_, i) => [`home_to_x${i}`, ["home", `x${i}`, extraColor(i)]]),
     ]
       .map(([id, [from, to, color]]) => {
-        const d = `M${pos[from].join(" ")} L${pos[to].join(" ")}`;
+        // Solar, grid and battery share a column, so solar -> battery curves around the grid
+        const via = id === "solar_to_battery" ? `Q${pos.grid[0] + 100} ${pos.grid[1]} ` : "L";
+        const d = `M${pos[from].join(" ")} ${via}${pos[to].join(" ")}`;
         return `<path class="track" d="${d}"/><path class="line idle" data-line="${id}" d="${d}" style="stroke:${color}"/>`;
       })
       .join("");
@@ -395,6 +406,7 @@ class HomeEnergyCard extends HTMLElement {
             <span class="circle"><ha-icon icon="${esc(n.icon)}"></ha-icon>
               <span class="val">–</span><span class="sub"></span></span>
             <span class="lbl">${esc(n.name)}</span>
+            <span class="age"></span>
           </button>`;
       })
       .join("");
@@ -523,6 +535,40 @@ class HomeEnergyCard extends HTMLElement {
     this._setNode("heat_pump", f.heat_pump);
     this._setNode("ev", f.ev);
     this._setNode("other", other);
+
+    // Home and Other are calculated, so they are as fresh as the newest reading
+    const reported = { ...(a.reported || {}) };
+    (a.extras || []).slice(0, MAX_CIRCLES).forEach((x, i) => (reported[`x${i}`] = x.reported));
+    const newest = Object.values(reported).filter(Boolean)
+      .sort((x, y) => new Date(y) - new Date(x))[0];
+    if (newest) reported.home = reported.other = newest;
+    this._reported = reported;
+    this._updateAges();
+  }
+
+  connectedCallback() {
+    clearInterval(this._timer);
+    this._timer = setInterval(() => this._updateAges(), 1000);
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+  }
+
+  _updateAges() {
+    if (!this._built || !this._reported || this._hidden.has("ages")) return;
+    this.shadowRoot.querySelectorAll(".node").forEach((node) => {
+      const at = this._reported[node.dataset.node];
+      const el = node.querySelector(".age");
+      el.classList.toggle("warn", at === null);
+      if (!at) {
+        el.textContent = at === null ? this._t("no data") : "";
+        return;
+      }
+      const s = Math.max(0, Math.round((Date.now() - new Date(at)) / 1000));
+      const age = s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
+      el.textContent = `${age} ${this._t("ago")}`;
+    });
   }
 
   _renderQuarter() {
