@@ -1,19 +1,22 @@
 /*
- * Home Energy Card — live energy-flow view for the Home Energy Monitor integration.
+ * Home Energy Card — live energy view for the Home Energy Monitor integration.
  * Served automatically by the integration; add it to a dashboard with:
  *   type: custom:home-energy-card
+ * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.2.0";
+const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
+const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 
 // viewBox 500 x 360
 const POS = {
-  solar: [170, 60],
+  solar: [170, 55],
   grid: [55, 180],
-  battery: [170, 295],
+  battery: [170, 300],
   home: [300, 180],
-  heat_pump: [440, 70],
+  heat_pump: [440, 65],
   ev: [440, 180],
-  other: [440, 290],
+  other: [440, 295],
 };
 
 const COLOR = {
@@ -21,12 +24,12 @@ const COLOR = {
   grid: "var(--energy-grid-consumption-color, #488fc2)",
   export: "var(--energy-grid-return-color, #8353d1)",
   battery: "var(--energy-battery-out-color, #4db6ac)",
-  battery_in: "var(--energy-battery-in-color, #f06292)",
   home: "var(--primary-text-color, #212121)",
   heat_pump: "#e57373",
   ev: "#26a69a",
   other: "var(--secondary-text-color, #727272)",
 };
+const EXTRA_COLORS = ["#ba68c8", "#7986cb", "#ffb74d", "#4fc3f7", "#aed581", "#f06292", "#a1887f"];
 
 // line id -> [from, to, color, requires]
 const LINES = {
@@ -42,117 +45,289 @@ const LINES = {
 };
 
 const NODES = {
-  solar: { icon: "mdi:solar-power-variant", label: "Solar", color: COLOR.solar, requires: ["solar"] },
-  grid: { icon: "mdi:transmission-tower", label: "Grid", color: COLOR.grid, requires: [] },
-  battery: { icon: "mdi:battery-high", label: "Battery", color: COLOR.battery, requires: ["battery"] },
-  home: { icon: "mdi:home", label: "Home", color: COLOR.home, requires: [], big: true },
-  heat_pump: { icon: "mdi:heat-pump", label: "Heat pump", color: COLOR.heat_pump, requires: ["heat_pump"] },
-  ev: { icon: "mdi:ev-station", label: "Car", color: COLOR.ev, requires: ["ev"] },
-  other: { icon: "mdi:power-plug", label: "Other", color: COLOR.other, requires: [] },
+  solar: { icon: "mdi:solar-power-variant", label: "Solar", requires: ["solar"] },
+  grid: { icon: "mdi:transmission-tower", label: "Grid", requires: [] },
+  battery: { icon: "mdi:battery-high", label: "Battery", requires: ["battery"] },
+  home: { icon: "mdi:home", label: "Home", requires: [], big: true },
+  heat_pump: { icon: "mdi:heat-pump", label: "Heat pump", requires: ["heat_pump"] },
+  ev: { icon: "mdi:ev-station", label: "Car", requires: ["ev"] },
+  other: { icon: "mdi:power-plug", label: "Other", requires: [] },
+};
+
+// Parts of the card that can be hidden: config value -> label
+const PARTS = {
+  status: "Summary line",
+  flow: "Flow diagram",
+  quarter: "Quarter-hour peak",
+  today: "Today's energy",
+  devices: "Other devices",
+  self_sufficiency: "Self-sufficiency",
+  self_consumption: "Self-consumption",
+  net_cost: "Net cost today",
+  heat_pump: "Heat pump today",
+  ev: "Car today",
+  peak: "Peak this month",
+  measured: "Measurement time",
 };
 
 const NL = {
   Solar: "Zon", Grid: "Net", Battery: "Batterij", Home: "Huis", "Heat pump": "Warmtepomp",
-  Car: "Auto", Other: "Overig", import: "afname", export: "injectie", idle: "rust",
+  Car: "Auto", Other: "Overig", import: "afname", export: "injectie",
+  charging: "laden", discharging: "ontladen", now: "nu", today: "vandaag",
   "Self-sufficiency": "Zelfvoorziening", "Self-consumption": "Eigen verbruik",
   "Net cost today": "Netto kost vandaag", "Heat pump today": "Warmtepomp vandaag",
   "Car today": "Auto vandaag", "Peak this month": "Piek deze maand",
-  "Solar today": "Zon vandaag", "House today": "Huis vandaag", Energy: "Energie",
-  charging: "laden", discharging: "ontladen",
+  "Summary line": "Samenvatting", "Flow diagram": "Stroomschema",
+  "Quarter-hour peak": "Kwartierpiek", "Today's energy": "Energie vandaag",
+  "Other devices": "Overige toestellen", "Measurement time": "Tijdstip meting",
+  Importing: "Afname van", Exporting: "Injectie van",
+  "Running on your own power": "Je draait op eigen stroom",
+  "uses the most": "verbruikt het meest",
+  "This quarter-hour": "Dit kwartier", "heading for": "verwacht", "min left": "min resterend",
+  "New monthly peak expected": "Nieuwe maandpiek verwacht",
+  "Monthly peak": "Maandpiek",
+  "Used today": "Verbruikt vandaag", "Came from": "Kwam van", "Went to": "Ging naar",
+  Measured: "Gemeten", "No new grid reading since": "Geen nieuwe netmeting sinds",
+  "Not measured separately": "Niet apart gemeten",
+  Title: "Titel", "Extra metrics (any sensor)": "Extra metingen (elke sensor)",
+  "Hide these parts": "Verberg deze onderdelen", Names: "Namen", Icons: "Iconen",
+  "House power sensor (optional, found automatically)": "Sensor vermogen huis (optioneel, wordt automatisch gevonden)",
   "Home Energy Monitor not found. Set it up under Settings → Devices & services.":
     "Home Energy Monitor niet gevonden. Stel het in via Instellingen → Apparaten & diensten.",
 };
 
-const fmtPower = (w) => {
-  const a = Math.abs(w || 0);
-  if (a < 1000) return `${Math.round(a)} W`;
-  return `${(a / 1000).toFixed(a < 10000 ? 2 : 1)} kW`;
-};
+const translate = (s, lang) => ((lang || "en").startsWith("nl") ? NL[s] || s : s);
+
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const batteryIcon = (soc, charging) => {
   if (soc == null || isNaN(soc)) return charging ? "mdi:battery-charging" : "mdi:battery-high";
   const step = Math.max(10, Math.min(100, Math.round(soc / 10) * 10));
-  if (charging) return step === 100 ? "mdi:battery-charging-100" : `mdi:battery-charging-${step}`;
+  if (charging) return `mdi:battery-charging-${step}`;
   return step === 100 ? "mdi:battery" : `mdi:battery-${step}`;
 };
+
+const STYLE = `
+  :host { display: block; }
+  ha-card { padding: 16px; overflow: hidden; color: var(--primary-text-color); }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: inherit; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; border-radius: 8px; }
+  .muted { color: var(--secondary-text-color); }
+  .title { font-size: 1.1rem; font-weight: 500; margin-bottom: 8px; }
+  .status b { display: block; font-size: 1.15rem; font-weight: 600; }
+  .status span { font-size: 13px; color: var(--secondary-text-color); }
+  section:empty { display: none; }
+  section { margin-top: 16px; }
+  section.status, section.flow { margin-top: 0; }
+
+  .flowbox { position: relative; width: 100%; max-width: 520px; margin: 0 auto; aspect-ratio: 500 / 360; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .track { fill: none; stroke: var(--divider-color, rgba(127,127,127,.25)); stroke-width: 1.5; }
+  .line { fill: none; stroke-width: var(--w, 3); stroke-linecap: round; stroke-dasharray: 0.1 11;
+          animation: dash var(--dur, 2s) linear infinite; }
+  .line.rev { animation-direction: reverse; }
+  .line.idle { opacity: 0; animation: none; }
+  @keyframes dash { to { stroke-dashoffset: -11.1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .line { animation: none; stroke-dasharray: none; opacity: .7; }
+    .line.idle { opacity: 0; }
+  }
+  .node { position: absolute; transform: translate(-50%, -32px); display: flex; flex-direction: column; align-items: center; }
+  .node.big { transform: translate(-50%, -39px); }
+  .circle { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--c); box-sizing: border-box; line-height: 1.15;
+            background: var(--ha-card-background, var(--card-background-color, #fff));
+            display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  .big .circle { width: 78px; height: 78px; border-width: 3px; }
+  .circle ha-icon { --mdc-icon-size: 20px; color: var(--c); }
+  .val { font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .sub { font-size: 10px; color: var(--secondary-text-color); white-space: nowrap; }
+  .sub:empty { display: none; }
+  .lbl { margin-top: 2px; font-size: 11px; color: var(--secondary-text-color); white-space: nowrap;
+         background: var(--ha-card-background, var(--card-background-color, #fff)); padding: 0 4px; border-radius: 4px; }
+  .node.dim .circle { border-color: var(--divider-color, rgba(127,127,127,.4)); }
+  .node.dim .circle > * { opacity: .5; }
+
+  .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+  .row b { font-weight: 600; }
+  .bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 6px 0;
+         background: var(--divider-color, rgba(127,127,127,.25)); }
+  .bar i { display: block; height: 100%; min-width: 2px; }
+  .warn { color: var(--warning-color, #ffa600); }
+  .quarter button { display: block; width: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--secondary-text-color); margin-bottom: 10px; }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+
+  .device { display: block; width: 100%; padding: 6px 0; }
+  .device .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .device .p { min-width: 62px; text-align: right; font-weight: 600; }
+  .device .bar { height: 4px; margin: 4px 0 0; }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+  .stat { border-radius: 10px; padding: 8px 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
+  .stat div { overflow: hidden; text-overflow: ellipsis; }
+  .stat .k, .stat .s { font-size: 11px; color: var(--secondary-text-color); }
+  .stat .v { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .stat .s:empty { display: none; }
+  .measured { text-align: center; font-size: 12px; color: var(--secondary-text-color); margin-top: 12px; }
+  .measured.warn { color: var(--warning-color, #ffa600); }
+`;
 
 class HomeEnergyCard extends HTMLElement {
   static getStubConfig() {
     return {};
   }
 
-  static getConfigElement() {
-    return undefined;
+  // Visual editor. Home Assistant versions without getConfigForm show the YAML editor.
+  static getConfigForm() {
+    const t = (s) => translate(s, document.documentElement.lang);
+    const labels = {
+      title: "Title",
+      metrics: "Extra metrics (any sensor)",
+      hide: "Hide these parts",
+      entity: "House power sensor (optional, found automatically)",
+    };
+    const perNode = (selector) => Object.keys(NODES).map((name) => ({ name, selector }));
+    return {
+      schema: [
+        { name: "title", selector: { text: {} } },
+        { name: "metrics", selector: { entity: { multiple: true, reorder: true } } },
+        {
+          name: "hide",
+          selector: {
+            select: {
+              multiple: true,
+              mode: "list",
+              options: Object.entries(PARTS).map(([value, label]) => ({ value, label: t(label) })),
+            },
+          },
+        },
+        { type: "expandable", name: "names", title: t("Names"), schema: perNode({ text: {} }) },
+        { type: "expandable", name: "icons", title: t("Icons"), schema: perNode({ icon: {} }) },
+        {
+          name: "entity",
+          selector: { entity: { filter: { integration: "home_energy_monitor", device_class: "power" } } },
+        },
+      ],
+      computeLabel: (s) => t(labels[s.name] || NODES[s.name]?.label || s.title || s.name),
+    };
   }
 
   setConfig(config) {
-    this._config = { show_stats: true, ...(config || {}) };
+    this._config = { ...(config || {}) };
+    this._hidden = new Set(this._config.hide || []);
+    this._metrics = [].concat(this._config.metrics || []);
     this._sig = undefined;
-    if (this.shadowRoot) this.shadowRoot.innerHTML = "";
     this._built = false;
+    if (this._hass) this.hass = this._hass;
   }
 
   getCardSize() {
-    return 7;
+    return 9;
   }
 
   getGridOptions() {
     return { columns: 12, min_columns: 6, rows: "auto" };
   }
 
+  // ---------------------------------------------------------------- helpers
+  get _lang() {
+    return this._hass?.locale?.language || this._hass?.language || "en";
+  }
+
   _t(s) {
-    const lang = (this._hass && (this._hass.locale?.language || this._hass.language)) || "en";
-    return lang.startsWith("nl") ? NL[s] || s : s;
+    return translate(s, this._lang);
+  }
+
+  _name(node) {
+    return this._config.names?.[node] || this._t(NODES[node].label);
+  }
+
+  _num(value, digits) {
+    return Number(value || 0).toLocaleString(this._lang, {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    });
+  }
+
+  _power(w) {
+    const a = Math.abs(w || 0);
+    return a < 1000 ? `${Math.round(a)} W` : `${this._num(a / 1000, a < 10000 ? 2 : 1)} kW`;
+  }
+
+  _time(iso, options) {
+    const d = iso ? new Date(iso) : null;
+    return !d || isNaN(d) ? "" : d.toLocaleString(this._lang, options);
+  }
+
+  _fmt(entityId) {
+    const st = entityId && this._hass.states[entityId];
+    if (!st || st.state === "unknown" || st.state === "unavailable") return "–";
+    if (this._hass.formatEntityState) return this._hass.formatEntityState(st);
+    const u = st.attributes.unit_of_measurement;
+    return u ? `${st.state} ${u}` : st.state;
   }
 
   _mainEntity() {
     if (this._config.entity) return this._config.entity;
-    if (this._discovered) return this._discovered;
-    const ents = (this._hass && this._hass.entities) || {};
-    const hit = Object.values(ents).find(
+    if (this._discovered && this._hass.states[this._discovered]) return this._discovered;
+    const hit = Object.values(this._hass.entities || {}).find(
       (e) => e.platform === "home_energy_monitor" && e.translation_key === "house_power"
     );
-    if (hit) this._discovered = hit.entity_id;
-    else if (this._hass.states["sensor.home_energy_house_power"]) this._discovered = "sensor.home_energy_house_power";
+    this._discovered = hit ? hit.entity_id : "sensor.home_energy_house_power";
     return this._discovered;
   }
 
+  _moreInfo(entityId) {
+    if (!entityId) return;
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+  _html(part, html) {
+    // Only touch the page when something changed, so focus and taps aren't lost.
+    this._last = this._last || {};
+    if (this._last[part] === html) return;
+    this._last[part] = html;
+    this.shadowRoot.querySelector(`section.${part}`).innerHTML = html;
+  }
+
+  // ----------------------------------------------------------------- render
   set hass(hass) {
     this._hass = hass;
     if (!this._config) return;
     const id = this._mainEntity();
-    const main = id ? hass.states[id] : undefined;
-    const map = (main && main.attributes.entities) || {};
-    const watched = [id, ...Object.values(map)];
+    const main = hass.states[id];
+    const map = main?.attributes.entities || {};
     const sig =
-      watched.map((e) => (e && hass.states[e] ? hass.states[e].last_updated : "-")).join("|") +
-      (hass.themes && hass.themes.darkMode) + (hass.locale && hass.locale.language);
+      [id, ...Object.values(map), ...this._metrics].map((e) => hass.states[e]?.last_updated || "-").join("|") +
+      `${this._lang}|${Math.floor(Date.now() / 60000)}`;
     if (sig === this._sig) return;
     this._sig = sig;
-    if (!main) {
-      this._renderMissing();
-      return;
-    }
-    const conf = main.attributes.configured || {};
-    const confSig = JSON.stringify(conf) + this._t("Home");
-    if (!this._built || this._confSig !== confSig) {
-      this._build(conf);
-      this._confSig = confSig;
-    }
-    this._update(main, map);
-  }
 
-  _ensureRoot() {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
-    return this.shadowRoot;
-  }
-
-  _renderMissing() {
-    this._built = false;
-    this._ensureRoot().innerHTML = `
-      <ha-card><div style="padding:16px">${this._t(
+    if (!main) {
+      this._built = false;
+      this.shadowRoot.innerHTML = `<ha-card><div style="padding:16px">${this._t(
         "Home Energy Monitor not found. Set it up under Settings → Devices & services."
       )}</div></ha-card>`;
+      return;
+    }
+    this._map = map;
+    const a = main.attributes;
+    const buildSig = JSON.stringify(a.configured || {}) + this._lang;
+    if (!this._built || this._buildSig !== buildSig) {
+      this._build(a.configured || {});
+      this._buildSig = buildSig;
+    }
+    const f = a.flows || {};
+    const show = (part) => !this._hidden.has(part);
+    if (show("status")) this._renderStatus(a, f);
+    if (show("flow")) this._renderFlow(a, f);
+    if (show("quarter")) this._renderQuarter();
+    if (show("today")) this._renderToday(a);
+    if (show("devices")) this._renderDevices(a, f);
+    this._renderTiles(show);
+    if (show("measured")) this._renderMeasured(a);
   }
 
   _build(conf) {
@@ -160,97 +335,48 @@ class HomeEnergyCard extends HTMLElement {
     const lines = Object.entries(LINES)
       .filter(([, l]) => ok(l[3]))
       .map(([id, [from, to, color]]) => {
-        const [x1, y1] = POS[from];
-        const [x2, y2] = POS[to];
-        const d = `M${x1} ${y1} L${x2} ${y2}`;
-        return `<path class="track" d="${d}"/><path class="flow idle" data-line="${id}" d="${d}" style="stroke:${color}"/>`;
+        const d = `M${POS[from].join(" ")} L${POS[to].join(" ")}`;
+        return `<path class="track" d="${d}"/><path class="line idle" data-line="${id}" d="${d}" style="stroke:${color}"/>`;
       })
       .join("");
-
     const nodes = Object.entries(NODES)
       .filter(([, n]) => ok(n.requires))
       .map(([k, n]) => {
         const [x, y] = POS[k];
-        return `
-          <div class="node ${n.big ? "big" : ""}" data-node="${k}"
-               style="left:${(x / 500) * 100}%;top:${(y / 360) * 100}%;--c:${n.color}">
-            <div class="circle">
-              <ha-icon icon="${n.icon}"></ha-icon>
-              <span class="val">–</span>
-              <span class="sub"></span>
-            </div>
-            <div class="lbl">${this._t(n.label)}</div>
-          </div>`;
+        return `<button class="node ${n.big ? "big" : ""}" data-node="${k}"
+            style="left:${x / 5}%;top:${y / 3.6}%;--c:${COLOR[k]}">
+            <span class="circle"><ha-icon icon="${esc(this._config.icons?.[k] || n.icon)}"></ha-icon>
+              <span class="val">–</span><span class="sub"></span></span>
+            <span class="lbl">${esc(this._name(k))}</span>
+          </button>`;
       })
       .join("");
+    const flow = this._hidden.has("flow")
+      ? ""
+      : `<div class="flowbox"><svg viewBox="0 0 500 360">${lines}</svg>${nodes}</div>`;
 
-    const title = this._config.title;
-    this._ensureRoot().innerHTML = `
-      <style>
-        :host { display:block; }
-        ha-card { padding: 8px 16px 16px; overflow: hidden; }
-        .title { font-size: 1.1rem; font-weight: 500; padding: 8px 0 0; color: var(--primary-text-color); }
-        .flowbox { position: relative; width: 100%; max-width: 520px; margin: 0 auto; aspect-ratio: 500 / 360; }
-        svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-        .track { fill: none; stroke: var(--divider-color, rgba(127,127,127,.25)); stroke-width: 1.5; }
-        .flow { fill: none; stroke-width: 3; stroke-linecap: round; stroke-dasharray: 0.1 11;
-                animation: dash var(--dur, 2s) linear infinite; }
-        .flow.rev { animation-direction: reverse; }
-        .flow.idle { opacity: 0; animation: none; }
-        @keyframes dash { to { stroke-dashoffset: -11.1; } }
-        @media (prefers-reduced-motion: reduce) {
-          .flow { animation: none; stroke-dasharray: none; opacity: .7; }
-          .flow.idle { opacity: 0; }
-        }
-        .node { position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column;
-                align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-        .circle { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--c);
-                  background: var(--card-background-color, var(--ha-card-background, #fff));
-                  display: flex; flex-direction: column; align-items: center; justify-content: center;
-                  box-sizing: border-box; line-height: 1.15; }
-        .node.big .circle { width: 78px; height: 78px; border-width: 3px; }
-        .circle ha-icon { --mdc-icon-size: 20px; color: var(--c); }
-        .val { font-size: 12px; font-weight: 600; color: var(--primary-text-color); white-space: nowrap; }
-        .sub { font-size: 10px; color: var(--secondary-text-color); white-space: nowrap; }
-        .sub:empty { display: none; }
-        .lbl { margin-top: 2px; font-size: 11px; color: var(--secondary-text-color);
-               background: var(--card-background-color, var(--ha-card-background, #fff)); padding: 0 4px; border-radius: 4px; }
-        .node.dim .circle { opacity: .55; }
-        @media (max-width: 420px) {
-          .circle { width: 54px; height: 54px; }
-          .node.big .circle { width: 66px; height: 66px; }
-          .circle ha-icon { --mdc-icon-size: 17px; }
-          .val { font-size: 11px; }
-        }
-        .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 12px; }
-        .stat { border-radius: 10px; padding: 8px 10px; cursor: pointer;
-                background: var(--secondary-background-color, rgba(127,127,127,.08)); }
-        .stat .k { font-size: 11px; color: var(--secondary-text-color); }
-        .stat .v { font-size: 15px; font-weight: 600; color: var(--primary-text-color); margin-top: 2px; }
-        .stat .s { font-size: 11px; color: var(--secondary-text-color); }
-        .stat .s:empty { display: none; }
-      </style>
+    this._last = {};
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
       <ha-card>
-        ${title ? `<div class="title">${title}</div>` : ""}
-        <div class="flowbox">
-          <svg viewBox="0 0 500 360" preserveAspectRatio="xMidYMid meet">${lines}</svg>
-          ${nodes}
-        </div>
-        <div class="stats"></div>
+        ${this._config.title ? `<div class="title">${esc(this._config.title)}</div>` : ""}
+        <section class="status"></section>
+        <section class="flow">${flow}</section>
+        <section class="quarter"></section>
+        <section class="today"></section>
+        <section class="devices"></section>
+        <section class="stats"></section>
+        <div class="measured"></div>
       </ha-card>`;
-
-    this.shadowRoot.querySelectorAll(".node").forEach((el) =>
-      el.addEventListener("click", () => this._moreInfo(this._nodeEntity(el.dataset.node)))
-    );
-    this.shadowRoot.querySelector(".stats").addEventListener("click", (ev) => {
-      const tile = ev.target.closest(".stat");
-      if (tile) this._moreInfo(tile.dataset.entity);
+    this.shadowRoot.querySelector("ha-card").addEventListener("click", (ev) => {
+      const el = ev.target.closest("[data-node], [data-entity]");
+      if (el) this._moreInfo(el.dataset.entity || this._nodeEntity(el.dataset.node));
     });
     this._built = true;
   }
 
   _nodeEntity(node) {
-    const map = this._map || {};
+    const map = this._map;
     return {
       solar: map.solar_today,
       grid: map.grid_import_today,
@@ -262,105 +388,209 @@ class HomeEnergyCard extends HTMLElement {
     }[node];
   }
 
-  _moreInfo(entityId) {
-    if (!entityId) return;
-    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  _consumers(a, values, extraKey) {
+    // Heat pump, car, each separate device, then whatever is left of "other"
+    const extras = (a.extras || []).map((x, i) => ({
+      name: x.name,
+      value: x[extraKey] || 0,
+      color: EXTRA_COLORS[i % EXTRA_COLORS.length],
+    }));
+    const rest = (values.other || 0) - extras.reduce((sum, x) => sum + x.value, 0);
+    return [
+      { name: this._name("heat_pump"), value: values.heat_pump || 0, color: COLOR.heat_pump },
+      { name: this._name("ev"), value: values.ev || 0, color: COLOR.ev },
+      ...extras,
+      { name: this._name("other"), value: Math.max(0, rest), color: COLOR.other, rest: true },
+    ];
+  }
+
+  _renderStatus(a, f) {
+    const grid = a.grid_power || 0;
+    const head =
+      grid > 50
+        ? `${this._t("Importing")} ${this._power(grid)}`
+        : grid < -50
+          ? `${this._t("Exporting")} ${this._power(grid)}`
+          : this._t("Running on your own power");
+    const top = this._consumers(a, f, "power")
+      .filter((c) => !c.rest)
+      .sort((x, y) => y.value - x.value)[0];
+    const share = top && f.house > 0 ? Math.round((top.value / f.house) * 100) : 0;
+    const detail = share >= 30 ? `${esc(top.name)} ${this._t("uses the most")} (${share}%)` : "";
+    this._html("status", `<b>${head}</b><span>${detail}</span>`);
   }
 
   _setLine(id, watts, reverse = false) {
     const el = this.shadowRoot.querySelector(`[data-line="${id}"]`);
     if (!el) return;
     const w = Math.abs(watts || 0);
-    if (w < 10) {
-      el.classList.add("idle");
-      return;
-    }
-    el.classList.remove("idle");
+    el.classList.toggle("idle", w < 10);
+    if (w < 10) return;
     el.classList.toggle("rev", reverse);
-    const dur = Math.max(0.35, 3 - Math.log10(w) * 0.7);
-    el.style.setProperty("--dur", `${dur.toFixed(2)}s`);
+    el.style.setProperty("--dur", `${Math.max(0.35, 3 - Math.log10(w) * 0.7).toFixed(2)}s`);
+    el.style.setProperty("--w", Math.min(6, 2.5 + w / 2000).toFixed(1));
   }
 
-  _setNode(node, val, sub = "", icon = null, dim = false) {
+  _setNode(node, watts, { sub = "", icon = null, state = "" } = {}) {
     const el = this.shadowRoot.querySelector(`[data-node="${node}"]`);
     if (!el) return;
-    el.querySelector(".val").textContent = val;
+    el.querySelector(".val").textContent = this._power(watts);
     el.querySelector(".sub").textContent = sub;
-    if (icon) el.querySelector("ha-icon").setAttribute("icon", icon);
-    el.classList.toggle("dim", dim);
+    el.querySelector(".lbl").textContent = this._name(node) + (state ? ` · ${state}` : "");
+    if (icon && !this._config.icons?.[node]) el.querySelector("ha-icon").setAttribute("icon", icon);
+    el.classList.toggle("dim", Math.abs(watts || 0) < 10);
   }
 
-  _fmt(entityId) {
-    const st = entityId && this._hass.states[entityId];
-    if (!st || st.state === "unknown" || st.state === "unavailable") return "–";
-    if (this._hass.formatEntityState) return this._hass.formatEntityState(st);
-    const u = st.attributes.unit_of_measurement;
-    return u ? `${st.state} ${u}` : st.state;
-  }
-
-  _update(main, map) {
-    this._map = map;
-    const a = main.attributes;
-    const f = a.flows || {};
-    const conf = a.configured || {};
-    const cur = a.currency === "EUR" || !a.currency ? "€" : a.currency;
-
-    // lines
-    this._setLine("solar_to_home", f.solar_to_home);
-    this._setLine("solar_to_grid", f.solar_to_grid);
-    this._setLine("solar_to_battery", f.solar_to_battery);
-    this._setLine("grid_to_home", f.grid_to_home);
+  _renderFlow(a, f) {
+    for (const id of ["solar_to_home", "solar_to_grid", "solar_to_battery", "grid_to_home", "battery_to_home"]) {
+      this._setLine(id, f[id]);
+    }
     const gb = (f.grid_to_battery || 0) - (f.battery_to_grid || 0);
     this._setLine("grid_battery", gb, gb < 0);
-    this._setLine("battery_to_home", f.battery_to_home);
     this._setLine("home_to_heat_pump", f.heat_pump);
     this._setLine("home_to_ev", f.ev);
     this._setLine("home_to_other", f.other);
 
-    // nodes
-    this._setNode("solar", fmtPower(f.solar), "", null, (f.solar || 0) < 10);
     const grid = a.grid_power || 0;
-    const price = a.price_import != null ? `${cur}${Number(a.price_import).toFixed(3)}/kWh` : "";
-    const dir = grid > 10 ? this._t("import") : grid < -10 ? this._t("export") : this._t("idle");
-    this._setNode("grid", fmtPower(grid), price || dir);
-    if (conf.battery) {
-      const soc = a.battery_soc;
-      const charging = (a.battery_power || 0) < -10;
-      this._setNode(
-        "battery",
-        fmtPower(a.battery_power),
-        soc != null ? `${Math.round(soc)}%` : charging ? this._t("charging") : "",
-        batteryIcon(soc, charging)
-      );
-    }
-    this._setNode("home", fmtPower(f.house));
-    this._setNode("heat_pump", fmtPower(f.heat_pump), "", null, (f.heat_pump || 0) < 10);
-    this._setNode("ev", fmtPower(f.ev), "", null, (f.ev || 0) < 10);
-    this._setNode("other", fmtPower(f.other));
+    const bat = a.battery_power || 0;
+    const cur = !a.currency || a.currency === "EUR" ? "€" : `${a.currency} `;
+    this._setNode("solar", f.solar);
+    this._setNode("grid", grid, {
+      sub: a.price_import != null ? `${cur}${this._num(a.price_import, 3)}` : "",
+      state: grid > 10 ? this._t("import") : grid < -10 ? this._t("export") : "",
+    });
+    this._setNode("battery", bat, {
+      sub: a.battery_soc != null ? `${Math.round(a.battery_soc)}%` : "",
+      icon: batteryIcon(a.battery_soc, bat < -10),
+      state: bat < -10 ? this._t("charging") : bat > 10 ? this._t("discharging") : "",
+    });
+    this._setNode("home", f.house);
+    this._setNode("heat_pump", f.heat_pump);
+    this._setNode("ev", f.ev);
+    this._setNode("other", f.other);
+  }
 
-    // stat tiles
-    if (!this._config.show_stats) {
-      this.shadowRoot.querySelector(".stats").innerHTML = "";
-      return;
-    }
-    const tiles = [
-      ["Self-sufficiency", map.self_sufficiency_today, ""],
-      ["Self-consumption", map.self_consumption_today, ""],
-      ["Net cost today", map.net_cost_today, map.grid_import_today ? `${this._fmt(map.grid_import_today)} ${this._t("import")}` : ""],
-      ["Heat pump today", map.heat_pump_today, map.heat_pump_cost_today ? this._fmt(map.heat_pump_cost_today) : ""],
-      ["Car today", map.ev_today, map.ev_cost_today ? this._fmt(map.ev_cost_today) : ""],
-      ["Peak this month", map.month_peak, map.quarter_peak ? `${this._t("now")} ${this._fmt(map.quarter_peak)}` : ""],
-    ].filter(([, e]) => e && this._hass.states[e]);
-    this.shadowRoot.querySelector(".stats").innerHTML = tiles
+  _renderQuarter() {
+    const value = (key) => parseFloat(this._hass.states[this._map[key]]?.state);
+    const expected = value("quarter_projected");
+    const peak = value("month_peak");
+    if (isNaN(expected) || isNaN(peak)) return this._html("quarter", "");
+    const used = value("quarter_peak") || 0;
+    const limit = Math.max(peak, MIN_BILLED_PEAK_KW);
+    const over = expected > limit;
+    const scale = Math.max(limit, expected);
+    const now = new Date();
+    const left = 15 - (now.getMinutes() % 15);
+    const color = over ? "var(--warning-color, #ffa600)" : COLOR.grid;
+    const usedPct = (Math.min(used, expected) / scale) * 100;
+    const restPct = (Math.max(0, expected - used) / scale) * 100;
+    this._html(
+      "quarter",
+      `<button data-entity="${esc(this._map.quarter_projected)}">
+        <div class="row"><span>${this._t("This quarter-hour")}: ${this._t("heading for")} <b>${this._num(expected, 2)} kW</b></span>
+          <span class="muted">${left} ${this._t("min left")}</span></div>
+        <div class="bar"><i style="width:${usedPct}%;background:${color}"></i><i style="width:${restPct}%;background:${color};opacity:.45"></i></div>
+        <div class="row"><span class="${over ? "warn" : "muted"}">${
+          over ? this._t("New monthly peak expected") : `${this._t("Monthly peak")} ${this._num(peak, 2)} kW`
+        }</span></div>
+      </button>`
+    );
+  }
+
+  _bar(items) {
+    const list = items.filter((i) => i.value >= 0.05);
+    const total = list.reduce((sum, i) => sum + i.value, 0);
+    if (!total) return "";
+    const pct = (i) => (i.value / total) * 100;
+    return `<div class="bar">${list.map((i) => `<i style="width:${pct(i)}%;background:${i.color}"></i>`).join("")}</div>
+      <div class="legend">${list
+        .map(
+          (i) =>
+            `<span><i style="background:${i.color}"></i>${esc(i.name)} ${this._num(i.value, 1)} kWh (${Math.round(pct(i))}%)</span>`
+        )
+        .join("")}</div>`;
+  }
+
+  _renderToday(a) {
+    const d = a.today;
+    if (!d || !(d.house >= 0.05)) return this._html("today", "");
+    const sources = [
+      { name: this._name("solar"), value: d.solar_to_home || 0, color: COLOR.solar },
+      { name: this._name("battery"), value: d.battery_to_home || 0, color: COLOR.battery },
+      { name: this._name("grid"), value: d.grid_to_home || 0, color: COLOR.grid },
+    ];
+    this._html(
+      "today",
+      `<div class="row" style="margin-bottom:8px"><span>${this._t("Used today")}</span><b>${this._num(d.house, 1)} kWh</b></div>
+       <div class="row muted">${this._t("Came from")}</div>${this._bar(sources)}
+       <div class="row muted">${this._t("Went to")}</div>${this._bar(this._consumers(a, d, "today"))}`
+    );
+  }
+
+  _renderDevices(a, f) {
+    const extras = a.extras || [];
+    if (!extras.length) return this._html("devices", "");
+    const pct = (w) => (f.other > 0 ? Math.min(100, (w / f.other) * 100) : 0);
+    const rows = extras
+      .map((x, i) => ({ ...x, color: EXTRA_COLORS[i % EXTRA_COLORS.length] }))
+      .sort((x, y) => y.power - x.power)
       .map(
-        ([k, e, s]) =>
-          `<div class="stat" data-entity="${e}"><div class="k">${this._t(k)}</div><div class="v">${this._fmt(e)}</div><div class="s">${s}</div></div>`
-      )
-      .join("");
+        (x) => `<button class="device" data-entity="${esc(x.entity)}">
+          <div class="row"><span class="n">${esc(x.name)}</span>
+            <span class="muted">${this._num(x.today, 2)} kWh ${this._t("today")}</span>
+            <span class="p">${this._power(x.power)}</span></div>
+          <div class="bar"><i style="width:${pct(x.power)}%;background:${x.color}"></i></div></button>`
+      );
+    const rest = Math.max(0, (f.other || 0) - extras.reduce((sum, x) => sum + x.power, 0));
+    rows.push(
+      `<div class="device"><div class="row muted"><span class="n">${this._t("Not measured separately")}</span>
+        <span class="p">${this._power(rest)}</span></div></div>`
+    );
+    this._html("devices", rows.join(""));
+  }
+
+  _renderTiles(show) {
+    const map = this._map;
+    const states = this._hass.states;
+    const peakAt = this._time(states[map.month_peak]?.attributes.quarter_start, {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+    });
+    const builtIn =
+      this._config.show_stats === false // option from version 1.0
+        ? []
+        : [
+            ["self_sufficiency", map.self_sufficiency_today, ""],
+            ["self_consumption", map.self_consumption_today, ""],
+            ["net_cost", map.net_cost_today, `${this._fmt(map.grid_import_today)} ${this._t("import")}`],
+            ["heat_pump", map.heat_pump_today, map.heat_pump_cost_today ? this._fmt(map.heat_pump_cost_today) : ""],
+            ["ev", map.ev_today, map.ev_cost_today ? this._fmt(map.ev_cost_today) : ""],
+            ["peak", map.month_peak, peakAt],
+          ].filter(([part, e]) => show(part) && states[e]);
+    const tiles = [
+      ...builtIn.map(([part, e, sub]) => [this._t(PARTS[part]), e, sub]),
+      ...this._metrics.map((e) => [states[e]?.attributes.friendly_name || e, e, ""]),
+    ];
+    this._html(
+      "stats",
+      tiles
+        .map(
+          ([label, e, sub]) =>
+            `<button class="stat" data-entity="${esc(e)}"><div class="k">${esc(label)}</div><div class="v">${esc(this._fmt(e))}</div><div class="s">${esc(sub)}</div></button>`
+        )
+        .join("")
+    );
+  }
+
+  _renderMeasured(a) {
+    const el = this.shadowRoot.querySelector(".measured");
+    const at = this._time(a.measured_at, {
+      day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+    const stale = at && Date.now() - new Date(a.measured_at) > STALE_MS;
+    el.classList.toggle("warn", Boolean(stale));
+    el.textContent = at ? `${this._t(stale ? "No new grid reading since" : "Measured")} ${at}` : "";
   }
 }
-
-NL.now = "nu";
 
 if (!customElements.get("home-energy-card")) {
   customElements.define("home-energy-card", HomeEnergyCard);
@@ -368,8 +598,8 @@ if (!customElements.get("home-energy-card")) {
   window.customCards.push({
     type: "home-energy-card",
     name: "Home Energy Card",
-    description: "Live energy flows between grid, solar, battery, heat pump and car, with today's costs.",
+    description: "Live energy flows, today's use, quarter-hour peak and your own metrics.",
     preview: true,
   });
-  console.info(`%c HOME-ENERGY-CARD %c v${CARD_VERSION} `, "background:#ff9800;color:#fff", "");
+  console.info(`HOME-ENERGY-CARD v${CARD_VERSION}`);
 }

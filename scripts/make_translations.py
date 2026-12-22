@@ -53,12 +53,19 @@ FIELDS = {
         "Injectieprijs",
         "Sensor met de huidige vergoeding per geïnjecteerde kWh.",
     ),
+    "extra_power": (
+        "Other devices",
+        "Power sensors of devices to show separately within Other, such as smart plugs. You can pick several.",
+        "Overige toestellen",
+        "Vermogensensoren van toestellen die je apart wilt zien binnen Overig, zoals slimme stekkers. Je kunt er meerdere kiezen.",
+    ),
 }
 
 ENTITIES = {
     "house_power": ("House power", "Vermogen huis"),
     "other_power": ("Other consumers power", "Vermogen overige verbruikers"),
     "quarter_peak": ("Current quarter-hour peak", "Huidige kwartierpiek"),
+    "quarter_projected": ("Expected quarter-hour peak", "Verwachte kwartierpiek"),
     "month_peak": ("Monthly peak (capacity tariff)", "Maandpiek (capaciteitstarief)"),
     "house_energy": ("House energy", "Energie huis"),
     "other_energy": ("Other consumers energy", "Energie overige verbruikers"),
@@ -88,6 +95,9 @@ ENTITIES = {
     "heat_pump_cost_today": ("Heat pump cost today", "Kosten warmtepomp vandaag"),
     "ev_cost_today": ("Car charging cost today", "Kosten laden auto vandaag"),
     "other_cost_today": ("Other consumers cost today", "Kosten overige verbruikers vandaag"),
+    "extra_energy": ("{device} energy", "Energie {device}"),
+    "extra_today": ("{device} energy today", "Energie {device} vandaag"),
+    "extra_cost_today": ("{device} cost today", "Kosten {device} vandaag"),
 }
 
 TEXT = {

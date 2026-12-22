@@ -105,6 +105,19 @@ def compute_flows(s: PowerSnapshot) -> Flows:
     )
 
 
+def split_other(other: float, extras: dict[str, float]) -> dict[str, float]:
+    """Fit individually measured devices inside the "other" power.
+
+    Scaled down together when they add up to more than "other" (timing noise).
+    """
+    clean = {k: max(v, 0.0) for k, v in extras.items()}
+    total = sum(clean.values())
+    if total <= other or total <= 0:
+        return clean
+    factor = max(other, 0.0) / total
+    return {k: v * factor for k, v in clean.items()}
+
+
 def to_watts(value: float, unit: str | None) -> float:
     """Normalise a power reading to W."""
     factor = {"kW": 1000.0, "MW": 1_000_000.0, "mW": 0.001}.get((unit or "W").strip(), 1.0)

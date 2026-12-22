@@ -21,10 +21,8 @@ Heat-pump and car costs only count the part of their power that came **from the 
 ## Install
 
 **With HACS (recommended)**
-1. In Home Assistant open **HACS**, click **⋮** (top right) → **Custom repositories**.
-2. Repository: `https://github.com/dionverbeke/ha_energy`, type: **Integration** → **Add**.
-3. Search HACS for **Home Energy Monitor**, open it and click **Download**.
-4. Restart Home Assistant (Settings → System → power icon → Restart Home Assistant).
+1. Put this folder in a GitHub repository (or use HACS → ⋮ → Custom repositories with your repo URL, type *Integration*).
+2. Install **Home Energy Monitor** in HACS and restart Home Assistant.
 
 **Manually**
 1. Copy `custom_components/home_energy_monitor` into your Home Assistant `config/custom_components/` folder (e.g. with the File editor or Samba add-on).
@@ -44,6 +42,7 @@ Heat-pump and car costs only count the part of their power that came **from the 
 | Battery state of charge | % | Battery |
 | Heat pump power | Heat pump consumption | Heat pump integration or a smart plug / sub-meter |
 | Car charger power | Charger consumption | Charger integration (Wallbox, Easee, Alfen, Zaptec…) |
+| Other devices | One or more power sensors to show separately within "Other" | Smart plugs, sub-meters |
 | Electricity price | Current all-in price per kWh | Dynamic tariff sensor (Nord Pool, ENTSO-e, your supplier) |
 | Feed-in price | Current price per exported kWh | Same, or a template sensor |
 
@@ -66,10 +65,18 @@ The card is bundled with the integration and loaded automatically (refresh the b
 
 ```yaml
 type: custom:home-energy-card
-title: Energy            # optional
-show_stats: true         # optional, hide the tiles with false
-# entity: sensor.home_energy_house_power   # optional, auto-detected
+title: Energy                      # everything below is optional
+metrics:                           # any sensors you want as extra tiles
+  - sensor.outdoor_temperature
+hide:                              # status, flow, quarter, today, devices, measured,
+  - self_consumption               # self_sufficiency, self_consumption, net_cost, heat_pump, ev, peak
+names:
+  ev: Tesla
+icons:
+  ev: mdi:car-electric
 ```
+
+All of these can also be set in the visual editor.
 
 ## Use with the built-in Energy dashboard
 
