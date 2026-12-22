@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "home_energy_monitor"
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 
 CARD_URL = f"/{DOMAIN}/home-energy-card.js"
 
@@ -30,3 +30,7 @@ SLOW_INTERVAL_S = 60  # energy / cost totals
 # Gaps longer than this (e.g. after a restart) are not integrated,
 # so a long outage doesn't get filled with a stale power value.
 MAX_GAP_S = 300
+
+# A source that drops out keeps its last value this long; after that its power
+# is unknown (not 0 W) and nothing that depends on it is counted.
+HOLD_S = 60
