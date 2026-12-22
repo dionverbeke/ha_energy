@@ -4,26 +4,42 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.1";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 
-// viewBox 500 x 360
-const POS = {
-  solar: [170, 55],
-  grid: [55, 180],
-  battery: [170, 300],
-  home: [300, 180],
-  heat_pump: [440, 65],
-  ev: [440, 180],
-  other: [440, 295],
+const MAX_CIRCLES = 8; // separate devices drawn in the diagram; more stay in the list
+
+// Positions in a 500-wide viewBox. Consumers sit on the right; with more than
+// three they alternate between two columns and the diagram grows taller.
+const layout = (consumers) => {
+  const n = consumers.length;
+  const wide = n > 3;
+  const height = wide ? Math.max(290, 48 * (n - 1) + 95) : 290;
+  const mid = height / 2;
+  const pos = wide
+    ? { solar: [145, mid - 103], grid: [45, mid], battery: [145, mid + 92], home: [240, mid] }
+    : { solar: [170, 42], grid: [55, 145], battery: [170, 237], home: [300, 145] };
+  consumers.forEach((key, i) => {
+    const y = n > 1 ? 40 + (i * (height - 95)) / (n - 1) : mid;
+    pos[key] = [wide ? (i % 2 ? 350 : 445) : 440, y];
+  });
+  return { pos, height };
 };
+
+// "1P_Licht_Garage Power" -> "Licht Garage"
+const shortName = (name) =>
+  String(name)
+    .replace(/_/g, " ")
+    .replace(/^[1-3]P\s+/i, "")
+    .replace(/\s+(power|vermogen)$/i, "")
+    .trim() || String(name);
 
 const COLOR = {
   solar: "var(--energy-solar-color, #ff9800)",
   grid: "var(--energy-grid-consumption-color, #488fc2)",
   export: "var(--energy-grid-return-color, #8353d1)",
-  battery: "var(--energy-battery-out-color, #4db6ac)",
+  battery: "#66bb6a", // fixed green: theme battery and grid colors can look identical
   home: "var(--primary-text-color, #212121)",
   heat_pump: "#e57373",
   ev: "#26a69a",
@@ -110,18 +126,19 @@ const batteryIcon = (soc, charging) => {
 
 const STYLE = `
   :host { display: block; }
-  ha-card { padding: 16px; overflow: hidden; color: var(--primary-text-color); }
+  ha-card { padding: 10px 12px; overflow: hidden; color: var(--primary-text-color); }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; margin: 0; text-align: inherit; cursor: pointer; }
   button:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; border-radius: 8px; }
   .muted { color: var(--secondary-text-color); }
-  .title { font-size: 1.1rem; font-weight: 500; margin-bottom: 8px; }
-  .status b { display: block; font-size: 1.15rem; font-weight: 600; }
-  .status span { font-size: 13px; color: var(--secondary-text-color); }
+  .title { font-size: 1rem; font-weight: 500; margin-bottom: 4px; }
+  .status { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; }
+  .status b { font-size: 15px; font-weight: 600; }
+  .status span { font-size: 12px; color: var(--secondary-text-color); }
   section:empty { display: none; }
-  section { margin-top: 16px; }
-  section.status, section.flow { margin-top: 0; }
+  section { margin-top: 8px; }
+  section.status { margin-top: 0; }
 
-  .flowbox { position: relative; width: 100%; max-width: 520px; margin: 0 auto; aspect-ratio: 500 / 360; }
+  .flowbox { position: relative; width: 100%; max-width: 420px; margin: 0 auto; }
   svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
   .track { fill: none; stroke: var(--divider-color, rgba(127,127,127,.25)); stroke-width: 1.5; }
   .line { fill: none; stroke-width: var(--w, 3); stroke-linecap: round; stroke-dasharray: 0.1 11;
@@ -133,43 +150,52 @@ const STYLE = `
     .line { animation: none; stroke-dasharray: none; opacity: .7; }
     .line.idle { opacity: 0; }
   }
-  .node { position: absolute; transform: translate(-50%, -32px); display: flex; flex-direction: column; align-items: center; }
-  .node.big { transform: translate(-50%, -39px); }
-  .circle { width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--c); box-sizing: border-box; line-height: 1.15;
+  .node { position: absolute; transform: translate(-50%, -26px); display: flex; flex-direction: column; align-items: center; }
+  .node.big { transform: translate(-50%, -31px); }
+  .circle { width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--c); box-sizing: border-box; line-height: 1.15;
             background: var(--ha-card-background, var(--card-background-color, #fff));
             display: flex; flex-direction: column; align-items: center; justify-content: center; }
-  .big .circle { width: 78px; height: 78px; border-width: 3px; }
-  .circle ha-icon { --mdc-icon-size: 20px; color: var(--c); }
-  .val { font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .sub { font-size: 10px; color: var(--secondary-text-color); white-space: nowrap; }
+  .big .circle { width: 62px; height: 62px; border-width: 3px; }
+  .circle ha-icon { --mdc-icon-size: 16px; color: var(--c); display: flex; }
+  .val { font-size: 11px; font-weight: 600; white-space: nowrap; }
+  .sub { font-size: 9px; color: var(--secondary-text-color); white-space: nowrap; }
   .sub:empty { display: none; }
-  .lbl { margin-top: 2px; font-size: 11px; color: var(--secondary-text-color); white-space: nowrap;
+  .lbl { margin-top: 1px; font-size: 10px; line-height: 13px; color: var(--secondary-text-color); white-space: nowrap;
          background: var(--ha-card-background, var(--card-background-color, #fff)); padding: 0 4px; border-radius: 4px; }
+  .node[data-entity] .lbl { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 450px) {
+    .node { transform: translate(-50%, -23px); }
+    .circle { width: 46px; height: 46px; }
+    .circle ha-icon { --mdc-icon-size: 14px; }
+    .val { font-size: 10px; }
+    .node[data-entity] .lbl { max-width: 60px; }
+  }
   .node.dim .circle { border-color: var(--divider-color, rgba(127,127,127,.4)); }
   .node.dim .circle > * { opacity: .5; }
 
-  .row { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
   .row b { font-weight: 600; }
-  .bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; margin: 6px 0;
+  .bar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin: 3px 0;
          background: var(--divider-color, rgba(127,127,127,.25)); }
   .bar i { display: block; height: 100%; min-width: 2px; }
   .warn { color: var(--warning-color, #ffa600); }
   .quarter button { display: block; width: 100%; }
-  .legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--secondary-text-color); margin-bottom: 10px; }
-  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 11px; color: var(--secondary-text-color); margin-bottom: 5px; }
+  .legend i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; }
 
-  .device { display: block; width: 100%; padding: 6px 0; }
+  .device { display: block; width: 100%; padding: 3px 0; }
   .device .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .device .p { min-width: 62px; text-align: right; font-weight: 600; }
   .device .bar { height: 4px; margin: 4px 0 0; }
 
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
-  .stat { border-radius: 10px; padding: 8px 10px; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
-  .stat div { overflow: hidden; text-overflow: ellipsis; }
-  .stat .k, .stat .s { font-size: 11px; color: var(--secondary-text-color); }
-  .stat .v { font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 5px; }
+  .stat { border-radius: 8px; padding: 4px 8px; min-width: 0; line-height: 1.3; background: var(--secondary-background-color, rgba(127,127,127,.08)); }
+  .stat div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat .k, .stat .s { font-size: 10px; color: var(--secondary-text-color); }
+  .stat .v { font-size: 13px; font-weight: 600; }
   .stat .s:empty { display: none; }
-  .measured { text-align: center; font-size: 12px; color: var(--secondary-text-color); margin-top: 12px; }
+  .measured { text-align: right; font-size: 10px; color: var(--secondary-text-color); margin-top: 5px; }
+  .measured:empty { display: none; }
   .measured.warn { color: var(--warning-color, #ffa600); }
 `;
 
@@ -314,9 +340,11 @@ class HomeEnergyCard extends HTMLElement {
     }
     this._map = map;
     const a = main.attributes;
-    const buildSig = JSON.stringify(a.configured || {}) + this._lang;
+    const circles = (a.extras || []).slice(0, MAX_CIRCLES);
+    const buildSig =
+      JSON.stringify([a.configured || {}, circles.map((x) => [x.entity, x.name])]) + this._lang;
     if (!this._built || this._buildSig !== buildSig) {
-      this._build(a.configured || {});
+      this._build(a.configured || {}, circles);
       this._buildSig = buildSig;
     }
     const f = a.flows || {};
@@ -330,30 +358,49 @@ class HomeEnergyCard extends HTMLElement {
     if (show("measured")) this._renderMeasured(a);
   }
 
-  _build(conf) {
+  _build(conf, circles) {
     const ok = (req) => req.every((r) => conf[r]);
-    const lines = Object.entries(LINES)
-      .filter(([, l]) => ok(l[3]))
+    const { pos, height } = layout([
+      ...["heat_pump", "ev"].filter((k) => conf[k]),
+      ...circles.map((_, i) => `x${i}`),
+      "other",
+    ]);
+    const extraColor = (i) => EXTRA_COLORS[i % EXTRA_COLORS.length];
+    const lines = [
+      ...Object.entries(LINES).filter(([, l]) => ok(l[3])),
+      ...circles.map((_, i) => [`home_to_x${i}`, ["home", `x${i}`, extraColor(i)]]),
+    ]
       .map(([id, [from, to, color]]) => {
-        const d = `M${POS[from].join(" ")} L${POS[to].join(" ")}`;
+        const d = `M${pos[from].join(" ")} L${pos[to].join(" ")}`;
         return `<path class="track" d="${d}"/><path class="line idle" data-line="${id}" d="${d}" style="stroke:${color}"/>`;
       })
       .join("");
-    const nodes = Object.entries(NODES)
-      .filter(([, n]) => ok(n.requires))
-      .map(([k, n]) => {
-        const [x, y] = POS[k];
-        return `<button class="node ${n.big ? "big" : ""}" data-node="${k}"
-            style="left:${x / 5}%;top:${y / 3.6}%;--c:${COLOR[k]}">
-            <span class="circle"><ha-icon icon="${esc(this._config.icons?.[k] || n.icon)}"></ha-icon>
+    const nodes = [
+      ...Object.entries(NODES)
+        .filter(([, n]) => ok(n.requires))
+        .map(([key, n]) => ({
+          key, big: n.big, color: COLOR[key], name: this._name(key),
+          icon: this._config.icons?.[key] || n.icon,
+        })),
+      ...circles.map((x, i) => ({
+        key: `x${i}`, color: extraColor(i), name: shortName(x.name), entity: x.entity,
+        icon: this._hass.states[x.entity]?.attributes.icon || "mdi:power-socket-eu",
+      })),
+    ]
+      .map((n) => {
+        const [x, y] = pos[n.key];
+        return `<button class="node ${n.big ? "big" : ""}" data-node="${n.key}"
+            ${n.entity ? `data-entity="${esc(n.entity)}"` : ""} title="${esc(n.name)}"
+            style="left:${x / 5}%;top:${(y / height) * 100}%;--c:${n.color}">
+            <span class="circle"><ha-icon icon="${esc(n.icon)}"></ha-icon>
               <span class="val">–</span><span class="sub"></span></span>
-            <span class="lbl">${esc(this._name(k))}</span>
+            <span class="lbl">${esc(n.name)}</span>
           </button>`;
       })
       .join("");
     const flow = this._hidden.has("flow")
       ? ""
-      : `<div class="flowbox"><svg viewBox="0 0 500 360">${lines}</svg>${nodes}</div>`;
+      : `<div class="flowbox" style="aspect-ratio:500/${height}"><svg viewBox="0 0 500 ${height}">${lines}</svg>${nodes}</div>`;
 
     this._last = {};
     this.shadowRoot.innerHTML = `
@@ -391,7 +438,7 @@ class HomeEnergyCard extends HTMLElement {
   _consumers(a, values, extraKey) {
     // Heat pump, car, each separate device, then whatever is left of "other"
     const extras = (a.extras || []).map((x, i) => ({
-      name: x.name,
+      name: shortName(x.name),
       value: x[extraKey] || 0,
       color: EXTRA_COLORS[i % EXTRA_COLORS.length],
     }));
@@ -436,7 +483,7 @@ class HomeEnergyCard extends HTMLElement {
     if (!el) return;
     el.querySelector(".val").textContent = this._power(watts);
     el.querySelector(".sub").textContent = sub;
-    el.querySelector(".lbl").textContent = this._name(node) + (state ? ` · ${state}` : "");
+    if (NODES[node]) el.querySelector(".lbl").textContent = this._name(node) + (state ? ` · ${state}` : "");
     if (icon && !this._config.icons?.[node]) el.querySelector("ha-icon").setAttribute("icon", icon);
     el.classList.toggle("dim", Math.abs(watts || 0) < 10);
   }
@@ -449,7 +496,15 @@ class HomeEnergyCard extends HTMLElement {
     this._setLine("grid_battery", gb, gb < 0);
     this._setLine("home_to_heat_pump", f.heat_pump);
     this._setLine("home_to_ev", f.ev);
-    this._setLine("home_to_other", f.other);
+    // Devices with their own circle are taken out of "other", so all circles add up to Home
+    let other = f.other || 0;
+    (a.extras || []).slice(0, MAX_CIRCLES).forEach((x, i) => {
+      other -= x.power;
+      this._setLine(`home_to_x${i}`, x.power);
+      this._setNode(`x${i}`, x.power);
+    });
+    other = Math.max(0, other);
+    this._setLine("home_to_other", other);
 
     const grid = a.grid_power || 0;
     const bat = a.battery_power || 0;
@@ -467,7 +522,7 @@ class HomeEnergyCard extends HTMLElement {
     this._setNode("home", f.house);
     this._setNode("heat_pump", f.heat_pump);
     this._setNode("ev", f.ev);
-    this._setNode("other", f.other);
+    this._setNode("other", other);
   }
 
   _renderQuarter() {
@@ -488,11 +543,10 @@ class HomeEnergyCard extends HTMLElement {
       "quarter",
       `<button data-entity="${esc(this._map.quarter_projected)}">
         <div class="row"><span>${this._t("This quarter-hour")}: ${this._t("heading for")} <b>${this._num(expected, 2)} kW</b></span>
-          <span class="muted">${left} ${this._t("min left")}</span></div>
+          <span class="${over ? "warn" : "muted"}">${
+            over ? this._t("New monthly peak expected") : `${this._t("Monthly peak")} ${this._num(peak, 2)} kW`
+          } · ${left} min</span></div>
         <div class="bar"><i style="width:${usedPct}%;background:${color}"></i><i style="width:${restPct}%;background:${color};opacity:.45"></i></div>
-        <div class="row"><span class="${over ? "warn" : "muted"}">${
-          over ? this._t("New monthly peak expected") : `${this._t("Monthly peak")} ${this._num(peak, 2)} kW`
-        }</span></div>
       </button>`
     );
   }
@@ -521,22 +575,25 @@ class HomeEnergyCard extends HTMLElement {
     ];
     this._html(
       "today",
-      `<div class="row" style="margin-bottom:8px"><span>${this._t("Used today")}</span><b>${this._num(d.house, 1)} kWh</b></div>
-       <div class="row muted">${this._t("Came from")}</div>${this._bar(sources)}
-       <div class="row muted">${this._t("Went to")}</div>${this._bar(this._consumers(a, d, "today"))}`
+      `<div class="row"><span>${this._t("Used today")} <b>${this._num(d.house, 1)} kWh</b></span>
+         <span class="muted">${this._t("Came from")}</span></div>${this._bar(sources)}
+       <div class="row muted" style="justify-content:flex-end">${this._t("Went to")}</div>${this._bar(this._consumers(a, d, "today"))}`
     );
   }
 
   _renderDevices(a, f) {
     const extras = a.extras || [];
-    if (!extras.length) return this._html("devices", "");
+    // Devices that already have a circle aren't repeated here
+    const skip = this._hidden.has("flow") ? 0 : MAX_CIRCLES;
+    if (extras.length <= skip) return this._html("devices", "");
     const pct = (w) => (f.other > 0 ? Math.min(100, (w / f.other) * 100) : 0);
     const rows = extras
       .map((x, i) => ({ ...x, color: EXTRA_COLORS[i % EXTRA_COLORS.length] }))
+      .slice(skip)
       .sort((x, y) => y.power - x.power)
       .map(
         (x) => `<button class="device" data-entity="${esc(x.entity)}">
-          <div class="row"><span class="n">${esc(x.name)}</span>
+          <div class="row"><span class="n">${esc(shortName(x.name))}</span>
             <span class="muted">${this._num(x.today, 2)} kWh ${this._t("today")}</span>
             <span class="p">${this._power(x.power)}</span></div>
           <div class="bar"><i style="width:${pct(x.power)}%;background:${x.color}"></i></div></button>`
