@@ -4,7 +4,7 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.4.1";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 
@@ -27,7 +27,7 @@ const layout = (consumers) => {
     const y = n > 1 ? 40 + (i * (height - 103)) / (n - 1) : mid;
     pos[key] = [wide && i % 2 ? 330 : 445, y];
   });
-  return { pos, height };
+  return { pos, height, wide };
 };
 
 // "1P_Licht_Garage Power" -> "Licht Garage"
@@ -369,7 +369,7 @@ class HomeEnergyCard extends HTMLElement {
 
   _build(conf, circles) {
     const ok = (req) => req.every((r) => conf[r]);
-    const { pos, height } = layout([
+    const { pos, height, wide: twoColumns } = layout([
       ...["heat_pump", "ev"].filter((k) => conf[k]),
       ...circles.map((_, i) => `x${i}`),
       "other",
@@ -381,7 +381,10 @@ class HomeEnergyCard extends HTMLElement {
     ]
       .map(([id, [from, to, color]]) => {
         // Solar, grid and battery share a column, so solar -> battery curves around the grid
-        const via = id === "solar_to_battery" ? `Q${pos.grid[0] + 100} ${pos.grid[1]} ` : "L";
+        let via = "L";
+        if (id === "solar_to_battery") via = `Q${pos.grid[0] + 100} ${pos.grid[1]} `;
+        // Lines to the outer column bend around the circles in the inner column
+        else if (from === "home" && twoColumns && pos[to][0] > 400) via = `Q${pos.home[0] + 30} ${pos[to][1]} `;
         const d = `M${pos[from].join(" ")} ${via}${pos[to].join(" ")}`;
         return `<path class="track" d="${d}"/><path class="line idle" data-line="${id}" d="${d}" style="stroke:${color}"/>`;
       })
