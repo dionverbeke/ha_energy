@@ -25,6 +25,7 @@ from .calc import (
     Flows,
     PowerSnapshot,
     compute_flows,
+    split_inverter,
     split_other,
     to_eur_per_kwh,
     to_watts,
@@ -42,10 +43,12 @@ from .const import (
     CONF_PRICE_EXPORT,
     CONF_PRICE_IMPORT,
     CONF_SOLAR,
+    CONF_SOLAR_HAS_BATTERY,
     DOMAIN,
     FAST_INTERVAL_S,
     HOLD_S,
     MAX_GAP_S,
+    SLOT_DAYS,
     SLOW_INTERVAL_S,
     STORAGE_VERSION,
 )
@@ -73,6 +76,19 @@ ENERGY_KEYS = (
 )
 # Money counters (currency) integrated from flows x price
 COST_KEYS = ("import_cost", "export_revenue", "heat_pump_cost", "ev_cost", "other_cost")
+# Counters that are also kept per quarter hour, for the card's day and cost charts
+SLOT_KEYS = frozenset(
+    {
+        "house",
+        "solar_to_home",
+        "battery_to_home",
+        "grid_to_home",
+        "grid_import",
+        "grid_export",
+        "import_cost",
+        "export_revenue",
+    }
+)
 
 
 class EnergyEngine:
@@ -84,6 +100,12 @@ class EnergyEngine:
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}"
         )
+        # Finished quarter hours; a separate file that is only written every 15 min
+        self._slot_store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}.quarters"
+        )
+        self.slots: list[dict[str, Any]] = []
+        self.slot: dict[str, float] = {}  # the running one, starts at quarter_start
 
         self.totals: dict[str, float] = {}
         self.today: dict[str, float] = {}
@@ -148,6 +170,11 @@ class EnergyEngine:
         self.month_peak_start = data.get("month_peak_start")
         self.quarter_start = data.get("quarter_start")
         self.quarter_kwh = float(data.get("quarter_kwh", 0.0))
+        self.slot = {k: float(v) for k, v in data.get("slot", {}).items()}
+        self.slots = list((await self._slot_store.async_load() or {}).get("slots", []))
+
+    def _slots_to_save(self) -> dict[str, Any]:
+        return {"slots": self.slots}
 
     def _data_to_save(self) -> dict[str, Any]:
         return {
@@ -159,6 +186,7 @@ class EnergyEngine:
             "month_peak_start": self.month_peak_start,
             "quarter_start": self.quarter_start,
             "quarter_kwh": self.quarter_kwh,
+            "slot": self.slot,
         }
 
     async def async_shutdown(self) -> None:
@@ -167,6 +195,7 @@ class EnergyEngine:
         self._unsubs.clear()
         self._process(dt_util.utcnow())
         await self._store.async_save(self._data_to_save())
+        await self._slot_store.async_save(self._slots_to_save())
 
     # --------------------------------------------------------------- listeners
     @callback
@@ -262,6 +291,8 @@ class EnergyEngine:
     def _add(self, key: str, value: float) -> None:
         self.totals[key] = self.totals.get(key, 0.0) + value
         self.today[key] = self.today.get(key, 0.0) + value
+        if key in SLOT_KEYS:
+            self.slot[key] = self.slot.get(key, 0.0) + value
 
     def _accumulate(self, hours: float) -> None:
         """Add energy/cost for the elapsed period using the flows that held during it.
@@ -291,6 +322,10 @@ class EnergyEngine:
         add_flow("other_cost", f.other, grid_price)
         for entity_id, watts in self.extras.items():
             add_flow(f"extra_cost:{entity_id}", watts, grid_price)
+        if price is not None:
+            self.slot["price_import"] = price
+        if self.price_export is not None:
+            self.slot["price_export"] = self.price_export
 
         # Capacity tariff: average import power per quarter hour.
         self.quarter_kwh += (f.grid_import or 0.0) / 1000.0 * hours
@@ -314,8 +349,37 @@ class EnergyEngine:
         q = local.replace(minute=local.minute // 15 * 15, second=0, microsecond=0)
         q_iso = q.isoformat()
         if self.quarter_start != q_iso:
+            self._close_slot(local)
             self.quarter_start = q_iso
             self.quarter_kwh = 0.0
+
+    def _close_slot(self, local: datetime) -> None:
+        """Store the finished quarter hour and drop the ones that are too old."""
+        if self.slot and self.quarter_start:
+            start = self.quarter_start
+            oldest = (local - timedelta(days=SLOT_DAYS)).date().isoformat()
+            self.slots = [
+                s for s in self.slots if s["start"] != start and s["start"][:10] >= oldest
+            ]
+            self.slots.append(self._slot_row())
+            self._slot_store.async_delay_save(self._slots_to_save, 5)
+        self.slot = {}
+
+    def _slot_row(self) -> dict[str, Any]:
+        return {"start": self.quarter_start, **{k: round(v, 5) for k, v in self.slot.items()}}
+
+    def day(self, date: str | None = None) -> dict[str, Any]:
+        """Quarter hours of one local day (today by default), for the card."""
+        rows = list(self.slots)
+        if self.slot and self.quarter_start:
+            rows.append(self._slot_row())
+        date = date or self.today_date
+        return {
+            "date": date,
+            "today": self.today_date,
+            "days": sorted({r["start"][:10] for r in rows}),
+            "slots": [r for r in rows if r["start"][:10] == date],
+        }
 
     def _read_sources(self, now: datetime) -> None:
         if self._number(CONF_GRID) is not None:
@@ -338,8 +402,12 @@ class EnergyEngine:
         if grid is not None and self.conf.get(CONF_GRID_INVERT):
             grid = -grid
 
+        # A hybrid inverter reports solar and battery together as one AC total
+        hybrid = (
+            self.has_solar and self.has_battery and self.conf.get(CONF_SOLAR_HAS_BATTERY)
+        )
         solar = self._power(CONF_SOLAR, now)
-        if solar is None:
+        if solar is None and not hybrid:
             # Many inverters go offline at night; without sun it really is 0 W
             sun = self.hass.states.get("sun.sun")
             if sun is not None and sun.state == "below_horizon":
@@ -348,6 +416,11 @@ class EnergyEngine:
         battery = self._power(CONF_BATTERY, now)
         if battery is not None and self.conf.get(CONF_BATTERY_INVERT):
             battery = -battery
+        if hybrid:
+            if battery is None:
+                solar = None  # the inverter total alone doesn't say how much is solar
+            elif solar is not None:
+                solar, battery = split_inverter(solar, battery)
 
         self.snapshot = PowerSnapshot(
             grid=grid,

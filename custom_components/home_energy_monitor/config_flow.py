@@ -33,6 +33,7 @@ from .const import (
     CONF_PRICE_EXPORT,
     CONF_PRICE_IMPORT,
     CONF_SOLAR,
+    CONF_SOLAR_HAS_BATTERY,
     DOMAIN,
 )
 
@@ -55,6 +56,7 @@ SCHEMA = vol.Schema(
         vol.Optional(CONF_GRID_EXPORT): _POWER,
         vol.Optional(CONF_GRID_INVERT, default=False): BooleanSelector(),
         vol.Optional(CONF_SOLAR): _POWER,
+        vol.Optional(CONF_SOLAR_HAS_BATTERY, default=False): BooleanSelector(),
         vol.Optional(CONF_BATTERY): _POWER,
         vol.Optional(CONF_BATTERY_INVERT, default=False): BooleanSelector(),
         vol.Optional(CONF_BATTERY_SOC): _SOC,

@@ -98,6 +98,27 @@ def test_missing_heat_pump_is_not_counted_as_other():
     assert f.heat_pump is None and f.other is None
 
 
+@pytest.mark.parametrize(
+    ("inverter", "battery", "expected"),
+    [
+        (3000, 0, (3000, 0)),  # only sun
+        (1000, -2000, (3000, -2000)),  # sun charges the battery
+        (2500, 1500, (1000, 1500)),  # sun and battery together
+        (582.4, 632, (0, 582.4)),  # night: 49.6 W is lost in the inverter
+        (-3700, -3500, (0, -3700)),  # charging from the grid
+        (-15, 0, (0, 0)),  # standby use is not charging
+    ],
+)
+def test_hybrid_inverter(inverter, battery, expected):
+    assert calc.split_inverter(inverter, battery) == pytest.approx(expected)
+
+
+def test_hybrid_inverter_losses_are_not_house_use():
+    solar, battery = calc.split_inverter(582.4, 632)
+    f = compute(S(grid=3059, solar=solar, battery=battery))
+    assert f.house == pytest.approx(3059 + 582.4)
+
+
 def test_split_other():
     assert calc.split_other(500, {"a": 100, "b": -5}) == {"a": 100, "b": 0}
     assert calc.split_other(300, {"a": 400, "b": 200}) == pytest.approx({"a": 200, "b": 100})

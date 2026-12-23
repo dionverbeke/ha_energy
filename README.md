@@ -4,7 +4,12 @@ Follow where your electricity goes: grid, solar panels, home battery, heat pump 
 
 ## What you get
 
-**A dashboard card** (`custom:home-energy-card`) with animated flows between grid, solar, battery, home, heat pump, car and "other", plus tiles for self-sufficiency, self-consumption, today's net cost, heat pump and car usage/cost, and this month's peak. Dutch and English.
+**A dashboard card** (`custom:home-energy-card`), in Dutch and English:
+- **Power streams** from solar, battery and grid through your home to the heat pump, car, separate devices and "other". The wider the stream, the more power.
+- **The day**: what powered your home per quarter hour, with a slider and the previous days (up to 35).
+- **Cost**: what each quarter hour cost or earned, coloured by price, plus today's total and the cost per hour right now.
+- **Devices**: energy and cost per device today.
+- The expected quarter-hour peak, and tiles for self-sufficiency, self-consumption, net cost, heat pump, car and this month's peak.
 
 **Sensors** (device "Home Energy"):
 
@@ -38,6 +43,7 @@ Heat-pump and car costs only count the part of their power that came **from the 
 | Grid power | Net power, positive when importing | P1 / DSMR reader (HomeWizard, Slimmelezer) |
 | Grid export power | Only if import and export are separate sensors | P1 reader |
 | Solar power | PV production | Inverter integration (SMA, Fronius, SolarEdge, Huawei…) |
+| Solar sensor includes the battery | Turn on if the solar sensor is the total AC output of a hybrid inverter with the battery behind it | SolarEdge with a DC battery |
 | Battery power | Positive = discharging | Battery/hybrid inverter |
 | Battery state of charge | % | Battery |
 | Heat pump power | Heat pump consumption | Heat pump integration or a smart plug / sub-meter |
@@ -68,7 +74,7 @@ type: custom:home-energy-card
 title: Energy                      # everything below is optional
 metrics:                           # any sensors you want as extra tiles
   - sensor.outdoor_temperature
-hide:                              # status, flow, quarter, today, devices, measured,
+hide:                              # status, flow, quarter, today, cost, devices, measured, ages,
   - self_consumption               # self_sufficiency, self_consumption, net_cost, heat_pump, ev, peak
 names:
   ev: Tesla
@@ -85,6 +91,8 @@ The lifetime kWh sensors work in **Settings → Dashboards → Energy**: add *He
 ## How it calculates
 
 - House consumption = solar + grid + battery (grid positive = import, battery positive = discharge).
+- With **Solar sensor includes the battery** on, solar = inverter output − battery. Without sun, the battery counts for what the inverter delivers, so conversion losses are not counted as use by the house.
+- The day and cost charts use quarter-hour figures that the integration records itself, so they start when you install version 1.5.0 (costs: when you choose a price sensor).
 - Solar goes to the house first, then the battery, the rest is exported. The battery feeds the house before the grid. The grid supplies whatever is still missing.
 - Energy is integrated from power every time a source sensor changes (and at least every 10 s). Gaps longer than 5 minutes (e.g. while Home Assistant is restarting) are skipped rather than guessed.
 - A sensor that becomes unavailable keeps its last value for 60 seconds. After that it is unknown, not 0 W: without grid, solar or battery the house and "other" are unknown, without heat pump or car only that device and "other" are. Unknown power is not added to the totals. An unavailable solar sensor does count as 0 W while the sun is below the horizon, because many inverters switch off at night.

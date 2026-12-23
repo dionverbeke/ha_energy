@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "home_energy_monitor"
-VERSION = "1.4.2"
+VERSION = "1.5.0"
 
 CARD_URL = f"/{DOMAIN}/home-energy-card.js"
 
@@ -14,6 +14,7 @@ CONF_GRID = "grid_power"
 CONF_GRID_EXPORT = "grid_export_power"
 CONF_GRID_INVERT = "grid_invert"
 CONF_SOLAR = "solar_power"
+CONF_SOLAR_HAS_BATTERY = "solar_includes_battery"
 CONF_BATTERY = "battery_power"
 CONF_BATTERY_INVERT = "battery_invert"
 CONF_BATTERY_SOC = "battery_soc"
@@ -34,3 +35,6 @@ MAX_GAP_S = 300
 # A source that drops out keeps its last value this long; after that its power
 # is unknown (not 0 W) and nothing that depends on it is counted.
 HOLD_S = 60
+
+# Quarter-hour figures for the card's day and cost charts are kept this long
+SLOT_DAYS = 35
