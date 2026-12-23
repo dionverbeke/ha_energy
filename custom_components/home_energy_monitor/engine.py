@@ -87,6 +87,7 @@ SLOT_KEYS = frozenset(
         "grid_export",
         "import_cost",
         "export_revenue",
+        "unpriced_import",  # kWh imported while the price sensor had no value
     }
 )
 
@@ -314,6 +315,8 @@ class EnergyEngine:
             add_flow(f"extra:{entity_id}", watts)
 
         add_flow("import_cost", f.grid_import, price)
+        if price is None and self.has_prices:
+            add_flow("unpriced_import", f.grid_import)
         add_flow("export_revenue", f.grid_export, self.price_export)
         # Each consumer pays for the share of its power that came from the grid.
         grid_price = None if price is None or share is None else price * share

@@ -78,6 +78,7 @@ hide:                              # status, flow, quarter, today, cost, devices
   - self_consumption               # self_sufficiency, self_consumption, net_cost, heat_pump, ev, peak
 names:
   ev: Tesla
+  sensor.smart_plug_1_power: Washing machine   # a separate device, by its sensor
 icons:
   ev: mdi:car-electric
 ```
@@ -96,6 +97,7 @@ The lifetime kWh sensors work in **Settings → Dashboards → Energy**: add *He
 - Solar goes to the house first, then the battery, the rest is exported. The battery feeds the house before the grid. The grid supplies whatever is still missing.
 - Energy is integrated from power every time a source sensor changes (and at least every 10 s). Gaps longer than 5 minutes (e.g. while Home Assistant is restarting) are skipped rather than guessed.
 - A sensor that becomes unavailable keeps its last value for 60 seconds. After that it is unknown, not 0 W: without grid, solar or battery the house and "other" are unknown, without heat pump or car only that device and "other" are. Unknown power is not added to the totals. An unavailable solar sensor does count as 0 W while the sun is below the horizon, because many inverters switch off at night.
+- While a price sensor has no value, no cost is added. The card then shows how many kWh have no price, instead of a total that is too low.
 - Capacity tariff: grid import is averaged per quarter hour (:00, :15, :30, :45); the highest quarter of the month is the monthly peak. Fluvius bills a minimum of 2.5 kW.
 - Totals survive restarts. Live sensors update every 10 s and totals every 60 s, to keep the database small.
 
