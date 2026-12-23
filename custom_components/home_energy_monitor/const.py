@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "home_energy_monitor"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 
 CARD_URL = f"/{DOMAIN}/home-energy-card.js"
 

@@ -4,7 +4,7 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.5.1";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 const MAX_STREAMS = 8; // separate devices drawn as a stream; more stay in the device list
@@ -85,6 +85,8 @@ const NL = {
   "Right now": "Op dit moment", "per hour": "per uur", "since midnight": "sinds middernacht",
   "Time of day": "Tijdstip", "Previous day": "Vorige dag", "Next day": "Volgende dag",
   "Recorded from": "Geregistreerd vanaf", "Up to": "Tot", Above: "Boven", Earned: "Verdiend",
+  "Price unknown right now": "Prijs nu onbekend", "price unknown": "prijs onbekend",
+  "Incomplete: no price for": "Onvolledig: geen prijs voor",
   "No quarter-hours recorded yet.": "Nog geen kwartieren geregistreerd.",
   "Choose your price sensors in the integration's settings to see costs.":
     "Kies je prijssensoren in de instellingen van de integratie om kosten te zien.",
@@ -103,6 +105,20 @@ const esc = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const sum = (list) => list.reduce((a, b) => a + b, 0);
+
+const findMain = (hass) =>
+  Object.values(hass?.entities || {}).find(
+    (e) => e.platform === "home_energy_monitor" && e.translation_key === "house_power"
+  )?.entity_id || "sensor.home_energy_house_power";
+
+// Grid energy (kWh) that has no cost because the price sensor had no value
+const priceGap = (slots) => {
+  const missing = sum(
+    slots.map((s) => s.unpriced_import ?? (s.import_cost == null ? s.grid_import || 0 : 0))
+  );
+  const some = missing >= 0.005;
+  return { missing: some ? missing : 0, unknown: some && !slots.some((s) => s.import_cost != null) };
+};
 
 // Round step for at most four grid lines
 const niceStep = (max) => {
@@ -240,6 +256,7 @@ const STYLE = `
   .legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--secondary-text-color); margin-top: 6px; }
   .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
   .note { font-size: 12px; color: var(--secondary-text-color); margin-top: 6px; }
+  .note.warn { color: var(--warning-color, #ffa600); }
 
   .device { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto; align-items: center; gap: 0 10px; width: 100%; min-height: 44px; font-size: 13px; }
   .device ha-icon { --mdc-icon-size: 20px; color: var(--c); display: flex; }
@@ -274,7 +291,12 @@ class HomeEnergyCard extends HTMLElement {
       hide: "Hide these parts",
       entity: "House power sensor (optional, found automatically)",
     };
-    const perNode = (selector) => Object.keys(NODES).map((name) => ({ name, selector }));
+    // Separate devices get their own name and icon field too, stored by entity id
+    const hass = document.querySelector("home-assistant")?.hass;
+    const devices = hass?.states?.[findMain(hass)]?.attributes.extras || [];
+    for (const x of devices) labels[x.entity] = shortName(x.name);
+    const perNode = (selector) =>
+      [...Object.keys(NODES), ...devices.map((x) => x.entity)].map((name) => ({ name, selector }));
     return {
       schema: [
         { name: "title", selector: { text: {} } },
@@ -373,10 +395,7 @@ class HomeEnergyCard extends HTMLElement {
   _mainEntity() {
     if (this._config.entity) return this._config.entity;
     if (this._discovered && this._hass.states[this._discovered]) return this._discovered;
-    const hit = Object.values(this._hass.entities || {}).find(
-      (e) => e.platform === "home_energy_monitor" && e.translation_key === "house_power"
-    );
-    this._discovered = hit ? hit.entity_id : "sensor.home_energy_house_power";
+    this._discovered = findMain(this._hass);
     return this._discovered;
   }
 
@@ -516,8 +535,8 @@ class HomeEnergyCard extends HTMLElement {
     const conf = a.configured || {};
     const d = a.today || {};
     const extras = (a.extras || []).map((x, i) => ({
-      key: `x${i}`, name: shortName(x.name), entity: x.entity, color: extraColor(i),
-      icon: this._hass.states[x.entity]?.attributes.icon || "mdi:power-socket-eu",
+      key: `x${i}`, name: this._config.names?.[x.entity] || shortName(x.name), entity: x.entity, color: extraColor(i),
+      icon: this._config.icons?.[x.entity] || this._hass.states[x.entity]?.attributes.icon || "mdi:power-socket-eu",
       power: x.power, energy: x.today || 0, cost: x.cost || 0,
     }));
     const minus = (total, field) =>
@@ -695,7 +714,9 @@ class HomeEnergyCard extends HTMLElement {
 
   // ------------------------------------------------- the day, cost, devices
   async _loadDay() {
-    if (!this._tabs.some((t) => t !== "devices") || !this._hass.callWS) return;
+    // Device costs and tiles also need the day, to know whether a price is missing
+    const needed = this._tabs.some((t) => t !== "devices") || this._attr.configured?.prices;
+    if (!needed || !this._hass.callWS) return;
     // An older day doesn't change any more
     if (this._date && this._day?.date === this._date) return;
     const date = this._date;
@@ -710,7 +731,10 @@ class HomeEnergyCard extends HTMLElement {
     this._slots = new Map(
       (day?.slots || []).map((s) => [Number(s.start.slice(11, 13)) * 4 + Math.floor(Number(s.start.slice(14, 16)) / 15), s])
     );
-    if (this._built) this._renderPanel();
+    if (day && day.date === day.today) this._gap = priceGap(day.slots);
+    if (!this._built) return;
+    this._renderPanel();
+    this._renderTiles((part) => !this._hidden.has(part));
   }
 
   _stepDay(step) {
@@ -869,6 +893,7 @@ class HomeEnergyCard extends HTMLElement {
     const grid = a.grid_power;
     const price = grid >= 0 ? a.price_import : a.price_export;
     const rate = grid == null || price == null ? null : (grid / 1000) * price;
+    const gap = priceGap([...this._slots.values()]);
     const s = this._slots.get(at);
     const net = s && s.import_cost != null ? s.import_cost - (s.export_revenue || 0) : null;
     const energy = [];
@@ -885,12 +910,21 @@ class HomeEnergyCard extends HTMLElement {
       : [];
     if ([...this._slots.values()].some((x) => x.export_revenue)) legend.push([COLOR.export, this._t("export")]);
     return [
-      `<div class="row"><span><span class="big">${this._money(Math.abs(total))}</span> <span class="muted">${this._t(total < 0 ? "earned" : "spent")}</span></span>
-         ${this._date ? "" : `<span class="muted">${this._t("Right now")} <b>${this._money(rate)}</b> ${this._t("per hour")}</span>`}</div>
+      `<div class="row"><span><span class="big">${gap.unknown ? "–" : this._money(Math.abs(total))}</span> <span class="muted">${this._t(
+         gap.unknown ? "price unknown" : total < 0 ? "earned" : "spent"
+       )}</span></span>
+         ${
+           this._date
+             ? ""
+             : rate == null
+               ? `<span class="warn">${this._t(grid == null ? "no data" : "Price unknown right now")}</span>`
+               : `<span class="muted">${this._t("Right now")} <b>${this._money(rate)}</b> ${this._t("per hour")}</span>`
+         }</div>
+       ${gap.missing ? `<div class="note warn">${this._t("Incomplete: no price for")} ${this._num(gap.missing, 2)} kWh</div>` : ""}
        ${this._chart(bars, at, this._t("Cost"), (v, step) => this._money(v, step < 0.01 ? 3 : 2))}
        ${legend.length ? `<div class="legend">${legend.map(([c, l]) => `<span><i style="background:${c}"></i>${l}</span>`).join("")}</div>` : ""}`,
       `<div class="row"><b>${this._when(at)}</b><b>${s ? this._money(net) : this._t("no data")}</b></div>
-       <div class="row muted"><span>${energy.join(", ")}</span><span>${this._money(until)} ${this._t("since midnight")}</span></div>`,
+       <div class="row muted"><span>${energy.join(", ")}</span><span>${gap.unknown ? "–" : this._money(until)} ${this._t("since midnight")}</span></div>`,
     ];
   }
 
@@ -899,13 +933,17 @@ class HomeEnergyCard extends HTMLElement {
     const list = this._consumers(a, a.flows || {}).sort((x, y) => (y.energy || 0) - (x.energy || 0));
     const top = Math.max(0.01, ...list.map((c) => c.energy || 0));
     const priced = a.configured?.prices;
-    return list
+    const gap = (priced && this._gap) || {};
+    const note = gap.missing
+      ? `<div class="note warn">${this._t("Incomplete: no price for")} ${this._num(gap.missing, 2)} kWh</div>`
+      : "";
+    return note + list
       .map(
         (c) => `<button class="device" style="--c:${c.color}" data-key="${c.key}" data-node="${c.key}" ${c.entity ? `data-entity="${esc(c.entity)}"` : ""}>
           <ha-icon icon="${esc(c.icon)}"></ha-icon>
           <span class="n">${esc(c.name)}<small>${this._power(c.power)} ${this._t("now")}</small></span>
           <span class="e"><b>${this._num(c.energy, 1)} kWh</b><small>${this._t("today")}</small></span>
-          <span class="e">${priced ? `<b>${this._money(c.cost)}</b>` : ""}</span>
+          <span class="e">${priced ? `<b>${gap.unknown ? "–" : this._money(c.cost)}</b>` : ""}</span>
           <span class="bar"><i style="width:${((c.energy || 0) / top) * 100}%;background:${c.color}"></i></span></button>`
       )
       .join("");
@@ -918,6 +956,9 @@ class HomeEnergyCard extends HTMLElement {
     const peakAt = this._time(states[map.month_peak]?.attributes.quarter_start, {
       day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
     });
+    // Without any price today, a cost of 0.00 would be wrong
+    const unknown = this._attr.configured?.prices && this._gap?.unknown;
+    const cost = (e) => (!e ? "" : unknown ? this._t("price unknown") : this._fmt(e));
     const builtIn =
       this._config.show_stats === false // option from version 1.0
         ? []
@@ -925,8 +966,8 @@ class HomeEnergyCard extends HTMLElement {
             ["self_sufficiency", map.self_sufficiency_today, ""],
             ["self_consumption", map.self_consumption_today, ""],
             ["net_cost", map.net_cost_today, `${this._fmt(map.grid_import_today)} ${this._t("import")}`],
-            ["heat_pump", map.heat_pump_today, map.heat_pump_cost_today ? this._fmt(map.heat_pump_cost_today) : ""],
-            ["ev", map.ev_today, map.ev_cost_today ? this._fmt(map.ev_cost_today) : ""],
+            ["heat_pump", map.heat_pump_today, cost(map.heat_pump_cost_today)],
+            ["ev", map.ev_today, cost(map.ev_cost_today)],
             ["peak", map.month_peak, peakAt],
           ].filter(([part, e]) => show(part) && states[e]);
     const tiles = [
@@ -938,7 +979,7 @@ class HomeEnergyCard extends HTMLElement {
       tiles
         .map(
           ([label, e, sub]) =>
-            `<button class="stat" data-key="${esc(e)}" data-entity="${esc(e)}"><div class="k">${esc(label)}</div><div class="v">${esc(this._fmt(e))}</div><div class="s">${esc(sub)}</div></button>`
+            `<button class="stat" data-key="${esc(e)}" data-entity="${esc(e)}"><div class="k">${esc(label)}</div><div class="v">${esc(unknown && e === map.net_cost_today ? "–" : this._fmt(e))}</div><div class="s">${esc(sub)}</div></button>`
         )
         .join("")
     );
