@@ -26,6 +26,12 @@ FIELDS = {
         "Aanzetten als je netsensor negatief is bij afname.",
     ),
     "solar_power": ("Solar power", "Current solar production.", "Zonnepanelen vermogen", "Huidige productie van de zonnepanelen."),
+    "solar_includes_battery": (
+        "Solar sensor includes the battery",
+        "Turn on if the solar sensor is the total output of a hybrid inverter (such as SolarEdge) that the battery is connected to. Solar is then calculated from the inverter and battery sensors.",
+        "Zonnesensor bevat de batterij",
+        "Aanzetten als de zonnesensor het totale vermogen is van een hybride omvormer (zoals SolarEdge) waar de batterij op aangesloten is. De zonneproductie wordt dan berekend uit de omvormer- en batterijsensor.",
+    ),
     "battery_power": (
         "Battery power",
         "Positive = discharging, negative = charging (use the invert switch if yours is the other way round).",

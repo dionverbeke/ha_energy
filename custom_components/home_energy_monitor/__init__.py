@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
@@ -32,7 +36,27 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         [StaticPathConfig(CARD_URL, str(card), False)]
     )
     add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+    websocket_api.async_register_command(hass, _ws_day)
     return True
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/day", vol.Optional("date"): str}
+)
+@callback
+def _ws_day(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Send the quarter hours of one day to the card."""
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not entries:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_NOT_FOUND, "Home Energy Monitor is not loaded"
+        )
+        return
+    connection.send_result(msg["id"], entries[0].runtime_data.day(msg.get("date")))
 
 
 def _conf(entry: ConfigEntry) -> dict:

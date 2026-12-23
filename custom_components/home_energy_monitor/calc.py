@@ -133,6 +133,21 @@ def compute_flows(s: PowerSnapshot) -> Flows:
     )
 
 
+def split_inverter(inverter: float, battery: float) -> tuple[float, float]:
+    """Solar and battery power behind a hybrid inverter that reports one AC total.
+
+    inverter > 0 is delivered to the house, < 0 is taken from it (charging from
+    the grid). solar + battery always equals what the inverter delivers, so
+    conversion losses are not counted as use by the house.
+    """
+    solar = inverter - battery
+    if solar >= 0:
+        return solar, battery
+    # No sun: the difference is conversion loss, so use the AC side of the battery.
+    # An idle inverter's own standby use is not battery charging.
+    return 0.0, inverter if battery < 0 else max(inverter, 0.0)
+
+
 def split_other(other: float, extras: dict[str, float]) -> dict[str, float]:
     """Fit individually measured devices inside the "other" power.
 

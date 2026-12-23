@@ -355,6 +355,11 @@ class HousePowerSensor(HomeEnergySensor):
                     "solar_to_home",
                     "battery_to_home",
                     "grid_to_home",
+                    *(
+                        ("heat_pump_cost", "ev_cost", "other_cost")
+                        if e.has_prices
+                        else ()
+                    ),
                 )
             },
             "extras": [
@@ -364,6 +369,7 @@ class HousePowerSensor(HomeEnergySensor):
                     "reported": e.extras_reported.get(entity_id),
                     "power": _round(e.extras.get(entity_id)),
                     "today": round(e.today_value(f"extra:{entity_id}"), 2),
+                    "cost": round(e.today_value(f"extra_cost:{entity_id}"), 3),
                 }
                 for entity_id in e.extra_ids
             ],
