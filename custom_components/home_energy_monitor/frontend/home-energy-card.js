@@ -4,7 +4,7 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.5.1";
+const CARD_VERSION = "1.5.2";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 const MAX_STREAMS = 8; // separate devices drawn as a stream; more stay in the device list
@@ -130,7 +130,7 @@ const clock = (i) => `${String(Math.floor(i / 4)).padStart(2, "0")}:${String((i 
 
 // ------------------------------------------------------------------- streams
 const WIDTH = 360;
-const SLOT = 38; // height for a name and a value
+const SLOT = 28; // height for a name and a value
 const BAR = 7;
 const X = { left: 92, home: 172, right: 246 };
 
@@ -138,7 +138,7 @@ const X = { left: 92, home: 172, right: 246 };
 // All widths share one scale, so they can be compared. The height only depends
 // on `rows`, so the card doesn't jump when the battery or export starts.
 const layoutStreams = ({ left, right, flows, house, rows }) => {
-  const height = Math.max(240, rows * SLOT + 60);
+  const height = Math.max(240, rows * SLOT + 44);
   const slot = (i, scale) => Math.max(SLOT, i.w * scale + 8);
   const need = (items, scale) => sum(items.map((i) => slot(i, scale)));
   let scale = 170 / Math.max(500, sum(flows.map((f) => f[2])), sum(right.map((i) => i.w)));
@@ -219,7 +219,7 @@ const STYLE = `
   .status span { font-size: 12px; color: var(--secondary-text-color); }
   svg { display: block; width: 100%; height: auto; }
 
-  .streams { max-width: 460px; margin: 0 auto; }
+  .streams { max-width: 380px; margin: 0 auto; }
   .streams svg { overflow: visible; } /* long names may use the card's padding */
   .streams text { fill: var(--primary-text-color); font-size: 12px; }
   .streams .n { fill: var(--secondary-text-color); }
@@ -635,8 +635,8 @@ class HomeEnergyCard extends HTMLElement {
         <title>${esc(i.title || i.name)}</title>
         <rect x="${isLeft ? 0 : x}" y="${n(i.mid - SLOT / 2)}" width="${isLeft ? X.left + BAR : WIDTH - x}" height="${SLOT}" fill="transparent"/>
         <rect x="${x}" y="${n(i.y)}" width="${BAR}" height="${n(i.h)}" rx="2" style="fill:${color(i.key)}"/>
-        <text class="n" x="${tx}" y="${n(i.mid - 3)}" ${text}>${esc(cut(i.name, 15))}</text>
-        <text class="v" x="${tx}" y="${n(i.mid + 12)}" ${text}>${this._power(i.value)}<tspan class="age" dx="4" data-age="${i.node || i.key}"></tspan></text>
+        <text class="n" x="${tx}" y="${n(i.mid - 2)}" ${text}>${esc(cut(i.name, 15))}</text>
+        <text class="v" x="${tx}" y="${n(i.mid + 11)}" ${text}>${this._power(i.value)}<tspan class="age" dx="4" data-age="${i.node || i.key}"></tspan></text>
       </g>`;
     };
     const hx = X.home + BAR / 2;
