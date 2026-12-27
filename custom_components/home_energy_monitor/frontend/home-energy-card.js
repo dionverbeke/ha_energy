@@ -4,7 +4,7 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.7.2";
+const CARD_VERSION = "1.8.0";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
 const MAX_STREAMS = 16; // separate devices drawn as a stream; more stay in the device list

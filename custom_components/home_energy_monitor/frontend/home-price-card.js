@@ -5,7 +5,7 @@
  *   type: custom:home-price-card
  * Every option can be set in the visual editor.
  */
-const VERSION = "1.7.2";
+const VERSION = "1.8.0";
 const MINUTE = 60 * 1000;
 const QUARTER = 15 * MINUTE;
 const HISTORY = 8 * QUARTER; // how much of the past the chart shows

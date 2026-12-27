@@ -102,6 +102,17 @@ devices:                           # default: washer, dryer, dishwasher and car
 
 It needs price sensors with a list of prices in an attribute `data`, each with `start_time`, `end_time` and `price_per_kwh`, such as those of the EPEX Spot and Ecopower dynamic prices integrations. Only known prices are used: those of tomorrow usually arrive between 14:00 and 17:00. The costs assume that all power comes from the grid.
 
+## Add the daylight card
+
+The third bundled card shows sunrise, sunset and twilight for every day of the year at your home. Drag the slider or play the whole year to see the days get longer and shorter. Search **Home Daylight Card**, or in YAML:
+
+```yaml
+type: custom:home-daylight-card
+title: Day length                  # optional
+```
+
+It uses the location and time zone set in Home Assistant and calculates everything itself, to within about a minute. No sensors or internet connection are needed.
+
 ## Use with the built-in Energy dashboard
 
 The lifetime kWh sensors work in **Settings → Dashboards → Energy**: add *Heat pump energy*, *Car charger energy* and *Other consumers energy* as **individual devices**. If your inverter or meter doesn't provide kWh counters, you can also use *Solar energy*, *Grid import/export energy* and *Battery charged/discharged energy* there.
@@ -127,7 +138,7 @@ custom_components/home_energy_monitor/
   engine.py          reading sensors, integrating energy & cost, persistence
   calc.py            power-flow maths (no HA dependencies)
   sensor.py          the sensors
-  frontend/          home-energy-card.js, home-price-card.js
+  frontend/          home-energy-card.js, home-price-card.js, home-daylight-card.js
   translations/      en, nl
 tests/test_calc.py   unit tests for the flow maths (pytest)
 ```
