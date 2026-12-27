@@ -4,10 +4,10 @@
  *   type: custom:home-energy-card
  * Every option can be set in the visual editor.
  */
-const CARD_VERSION = "1.7.1";
+const CARD_VERSION = "1.7.2";
 const STALE_MS = 5 * 60 * 1000; // warn when the grid sensor has been silent this long
 const MIN_BILLED_PEAK_KW = 2.5; // Fluvius bills at least this much
-const MAX_STREAMS = 12; // separate devices drawn as a stream; more stay in the device list
+const MAX_STREAMS = 16; // separate devices drawn as a stream; more stay in the device list
 const MIN_W = 10; // less than this is not drawn as a stream
 
 // "1P_Licht_Garage Power" -> "Licht Garage"
@@ -127,41 +127,46 @@ const niceStep = (max) => {
 const clock = (i) => `${String(Math.floor(i / 4)).padStart(2, "0")}:${String((i % 4) * 15).padStart(2, "0")}`;
 
 // ------------------------------------------------------------------- streams
-const SLOT = 28; // height for a name and a value
 const LANE = 4; // least room for a stream between two names
-const BAR = 7;
+const BAR = 8;
 const PAD = 5; // between a bar and its text
-const TEXT = 50; // least width for the text of a column on the right, fits "10.2 kW"
-const AGE_TEXT = 76; // from this width there is room for the age of a reading too
-const MIN_WIDTH = 348; // narrower cards shrink this drawing
-const MAX_WIDTH = 620;
+const MIN_WIDTH = 320; // narrower cards shrink this drawing
+const MAX_WIDTH = 800;
+const MAX_COLUMNS = 3;
+const WIDE_TEXT = 115; // three columns only if the names in them stay this wide
+
+// Text sizes, and the height for a name and a value
+const streamsSize = (width) =>
+  width >= 440 ? { name: 13, value: 14, slot: width >= 680 ? 34 : 31 } : { name: 12, value: 13, slot: 29 };
 
 // Where the bars are, in a drawing of this width with this many columns on the right.
 // text: width for the text in those columns.
 const streamsX = (width, cols) => {
-  const left = Math.min(82, Math.max(68, width * 0.17));
-  const curve = Math.min(30, Math.max(14, width * 0.04)); // for streams between two columns
-  let gap = 25; // left and right of the home: half of its text
+  const left = Math.min(110, Math.max(70, width * 0.175));
+  const curve = Math.min(36, Math.max(14, width * 0.036)); // for streams between two columns
+  let gap = Math.max(27, width * 0.08); // left and right of the home: half of its text
   const free = width - left - 2 * BAR - cols * (BAR + PAD) - (cols - 1) * curve;
-  const text = Math.min(105, (free - 2 * gap) / cols);
+  const text = Math.min(150, (free - 2 * gap) / cols);
   gap = (free - cols * text) / 2;
   const home = left + BAR + gap;
   const right = Array.from({ length: cols }, (_, i) => home + BAR + gap + i * (BAR + PAD + text + curve));
   return { width, left, home, right, text };
 };
 
-// Spreads the devices over as many columns as makes the drawing clearly lower.
+// Spreads the devices over as many columns as fit with readable names, if that makes
+// the drawing clearly lower.
 // main: how many stay in the first column, reserved: rows there for charging and export.
 // The height only depends on the setup, so the card doesn't jump when the battery
 // or export starts.
 const streamsColumns = (width, devices, main, reserved) => {
+  const { slot } = streamsSize(width);
   let best;
-  for (let cols = 1; cols === 1 || streamsX(width, cols).text >= TEXT; cols++)
+  for (let cols = 1; cols <= MAX_COLUMNS && (cols < 3 || streamsX(width, cols).text >= WIDE_TEXT); cols++)
     for (let first = cols > 1 ? Math.max(1, main) : devices; first <= devices - cols + 1; first++) {
       const counts = [first];
       for (let i = 0; i < cols - 1; i++) counts.push(Math.floor((devices - first + i) / (cols - 1)));
-      const rows = counts.map((n, c) => (n + (c ? 0 : reserved)) * SLOT + sum(counts.slice(c + 1)) * LANE);
-      const height = Math.max(170, Math.max(...rows) + 44);
+      const rows = counts.map((n, c) => (n + (c ? 0 : reserved)) * slot + sum(counts.slice(c + 1)) * LANE);
+      const height = Math.max(180, Math.max(...rows) + (cols > 2 ? 54 : 22));
       if (!best || height < best.height * (cols > best.counts.length ? 0.93 : 1)) best = { counts, height };
     }
   return best;
@@ -169,7 +174,7 @@ const streamsColumns = (width, devices, main, reserved) => {
 
 // Places every bar and stream. left/right: [{key, w, col}], flows: [[from, to, watts]].
 // All widths share one scale, so they can be compared.
-const layoutStreams = ({ left, right, flows, house, height, x }) => {
+const layoutStreams = ({ left, right, flows, house, height, x, row }) => {
   const bypass = (i) => i.key === "charge" || i.key === "export";
   // A column has a lane for every device in the columns after it, spread between
   // the names in the same order, so streams never cross or run through text.
@@ -183,9 +188,9 @@ const layoutStreams = ({ left, right, flows, house, height, x }) => {
     columns.unshift(items);
   }
 
-  const slot = (i, scale) => Math.max(i.lane ? LANE : SLOT, i.w * scale + (i.lane ? 3 : 8));
+  const slot = (i, scale) => Math.max(i.lane ? LANE : row, i.w * scale + (i.lane ? 3 : 8));
   const need = (items, scale) => sum(items.map((i) => slot(i, scale)));
-  let scale = Math.min(170, height - 70) / Math.max(500, sum(flows.map((f) => f[2])), sum(right.map((i) => i.w)));
+  let scale = Math.min(220, height - 70) / Math.max(500, sum(flows.map((f) => f[2])), sum(right.map((i) => i.w)));
   while (scale > 1e-6 && Math.max(...[left, ...columns].map((i) => need(i, scale))) > height - 12) scale *= 0.95;
 
   // spare: extra height for every item
@@ -210,7 +215,7 @@ const layoutStreams = ({ left, right, flows, house, height, x }) => {
   const homeHeight = Math.max(2, house * scale);
   // The devices can use more than an unknown house, so leave room for their streams
   const room = Math.max(homeHeight, sum(right.filter((i) => !bypass(i)).map((i) => i.w)) * scale);
-  let y = Math.max(36, (height - room - sum(passing.map((p) => p.h + 14))) / 2);
+  let y = Math.max(38, (height - room - sum(passing.map((p) => p.h + 14))) / 2);
   const home = { y, h: homeHeight, in: 0, out: 0 };
   y += room + 14;
   for (const p of passing) {
@@ -272,12 +277,14 @@ const STYLE = `
 
   .streams { margin: 12px -11px 0; } /* text and streams can use most of the card's padding */
   .streams svg { overflow: visible; margin: 0 auto; }
-  .streams text { fill: var(--primary-text-color); font-size: 12px; }
-  .streams .n { fill: var(--secondary-text-color); }
-  .streams .tight .n { font-size: 11px; }
+  .streams text { fill: var(--primary-text-color); font-size: 13px; }
+  .streams .n { font-size: 12px; fill: var(--secondary-text-color); }
+  .streams .large .n { font-size: 13px; }
+  .streams .large .v { font-size: 14px; }
+  .streams [data-node="home"] text { paint-order: stroke; stroke: var(--ha-card-background, var(--card-background-color, #fff)); stroke-width: 4px; stroke-linejoin: round; }
   .streams .v { font-weight: 600; }
-  .streams .age { font-size: 9px; font-weight: 400; fill: var(--secondary-text-color); }
-  .streams .age.warn, .streams .v.old { fill: var(--warning-color, #ffa600); }
+  .streams .v .age { font-size: 10px; font-weight: 400; fill: var(--secondary-text-color); }
+  .streams .v .age.warn, .streams .v.old { fill: var(--warning-color, #ffa600); }
   .node { cursor: pointer; }
   .node.idle { opacity: .6; }
   .pulse { fill: none; stroke-linecap: round; stroke-dasharray: 1 17; animation: run linear infinite; }
@@ -649,6 +656,8 @@ class HomeEnergyCard extends HTMLElement {
     const { counts, height } = streamsColumns(width, right.length, streams.length, reserved);
     right.forEach((i, k) => (i.col = counts.findIndex((_, c) => k < sum(counts.slice(0, c + 1)))));
     const X = streamsX(width, counts.length);
+    const size = streamsSize(width);
+    const showAges = X.text >= size.value * 5.8; // room for the age of a reading too
     if (charging)
       right.push({ key: "charge", col: 0, node: "battery", name: this._name("battery"), extra, value: f.battery_charge,
         title: `${this._name("battery")}: ${this._t("charging")}` });
@@ -662,13 +671,13 @@ class HomeEnergyCard extends HTMLElement {
       ["solar", "export", f.solar_to_grid], ["battery", "export", f.battery_to_grid],
     ].filter(([, , w]) => w >= MIN_W);
     const { L, R, home, bands } = layoutStreams({
-      left: left.map(withWatts), right: right.map(withWatts), flows, house: f.house || 0, height, x: X,
+      left: left.map(withWatts), right: right.map(withWatts), flows, house: f.house || 0, height, x: X, row: size.slot,
     });
     const color = (key) => COLOR[key] || right.find((i) => i.key === key)?.color;
     const n = (v) => v.toFixed(1);
     // Cuts a name that is too wide
     const pen = (this._pen ||= document.createElement("canvas").getContext("2d"));
-    pen.font = `${X.text < AGE_TEXT ? 11 : 12}px ${getComputedStyle(this).fontFamily || "sans-serif"}`;
+    pen.font = `${size.name}px ${getComputedStyle(this).fontFamily || "sans-serif"}`;
     const fit = (name, room, extra = "") => {
       let text = name;
       for (let i = name.length; i > 1 && pen.measureText(text + extra).width > room; i--)
@@ -704,22 +713,22 @@ class HomeEnergyCard extends HTMLElement {
       return `<g class="node ${i.w < MIN_W ? "idle" : ""}" role="button" tabindex="0" data-node="${i.key}" data-key="${i.key}"
           ${i.entity ? `data-entity="${esc(i.entity)}"` : ""} aria-label="${esc(i.title || i.name + (i.extra || ""))}, ${this._power(i.value)}">
         <title>${esc(i.title || i.name + (i.extra || ""))}</title>
-        <rect x="${isLeft ? 0 : n(x)}" y="${n(i.mid - SLOT / 2)}" width="${n(isLeft ? x + BAR : BAR + PAD + X.text)}" height="${SLOT}" fill="transparent"/>
+        <rect x="${isLeft ? 0 : n(x)}" y="${n(i.mid - size.slot / 2)}" width="${n(isLeft ? x + BAR : BAR + PAD + X.text)}" height="${size.slot}" fill="transparent"/>
         <rect x="${n(x)}" y="${n(i.y)}" width="${BAR}" height="${n(i.h)}" rx="2" style="fill:${color(i.key)}"/>
         <text class="n" y="${n(i.mid - 2)}" ${text}>${fit(i.name, room, i.extra)}</text>
-        <text class="v" y="${n(i.mid + 11)}" ${text}>${this._power(i.value)}<tspan class="age" dx="4" data-age="${i.node || i.key}"></tspan></text>
+        <text class="v" y="${n(i.mid + size.value - 1)}" ${text}>${this._power(i.value)}<tspan class="age" dx="4" data-age="${i.node || i.key}"></tspan></text>
       </g>`;
     };
     const hx = X.home + BAR / 2;
     this._html(
       "flow",
-      `<svg class="${X.text < AGE_TEXT ? "tight" : ""}" viewBox="0 0 ${width} ${height}" style="max-width:${width}px" role="group" aria-label="${this._t(
+      `<svg class="${size.name > 12 ? "large" : ""}" viewBox="0 0 ${width} ${height}" style="max-width:${width}px" role="group" aria-label="${this._t(
         "Power streams from the sources through your home to the devices"
       )}">${streamsSvg}${L.map((i) => node(i, "left")).join("")}${R.map((i) => node(i, "right")).join("")}
         <g class="node" role="button" tabindex="0" data-node="home" data-key="home" aria-label="${esc(this._name("home"))}, ${this._power(f.house)}">
-          <rect x="${n(X.home - 26)}" y="${n(home.y - 36)}" width="${BAR + 52}" height="34" fill="transparent"/>
+          <rect x="${n(X.home - 26)}" y="${n(home.y - 38)}" width="${BAR + 52}" height="36" fill="transparent"/>
           <rect x="${n(X.home)}" y="${n(home.y)}" width="${BAR}" height="${n(home.h)}" rx="2" style="fill:${COLOR.home}"/>
-          <text class="n" x="${n(hx)}" y="${n(home.y - 22)}" text-anchor="middle">${fit(this._name("home"), 70)}</text>
+          <text class="n" x="${n(hx)}" y="${n(home.y - 8 - size.value)}" text-anchor="middle">${fit(this._name("home"), 70)}</text>
           <text class="v" x="${n(hx)}" y="${n(home.y - 7)}" text-anchor="middle">${this._power(f.house)}</text>
         </g></svg>`
     );
@@ -731,7 +740,7 @@ class HomeEnergyCard extends HTMLElement {
       .sort((x, y) => new Date(y) - new Date(x))[0];
     reported.other = f.other == null ? null : newest;
     this._reported = reported;
-    this._showAges = X.text >= AGE_TEXT;
+    this._showAges = showAges;
     this._updateAges();
   }
 
