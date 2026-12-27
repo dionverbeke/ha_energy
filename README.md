@@ -85,6 +85,23 @@ icons:
 
 All of these can also be set in the visual editor.
 
+## Add the price card
+
+The second bundled card shows the price of every known quarter-hour (buying and export) and finds the cheapest moment to run an appliance. Search **Home Price Card**, or in YAML:
+
+```yaml
+type: custom:home-price-card
+title: Prices                      # everything below is optional
+buy: sensor.my_price               # default: the price sensors chosen in the integration
+sell: sensor.my_export_price
+devices:                           # default: washer, dryer, dishwasher and car
+  - name: Washing machine
+    minutes: 150                   # rounded up to a quarter-hour
+    kwh: 0.8
+```
+
+It needs price sensors with a list of prices in an attribute `data`, each with `start_time`, `end_time` and `price_per_kwh`, such as those of the EPEX Spot and Ecopower dynamic prices integrations. Only known prices are used: those of tomorrow usually arrive between 14:00 and 17:00. The costs assume that all power comes from the grid.
+
 ## Use with the built-in Energy dashboard
 
 The lifetime kWh sensors work in **Settings → Dashboards → Energy**: add *Heat pump energy*, *Car charger energy* and *Other consumers energy* as **individual devices**. If your inverter or meter doesn't provide kWh counters, you can also use *Solar energy*, *Grid import/export energy* and *Battery charged/discharged energy* there.
@@ -105,12 +122,12 @@ The lifetime kWh sensors work in **Settings → Dashboards → Energy**: add *He
 
 ```
 custom_components/home_energy_monitor/
-  __init__.py        setup, serves the card
+  __init__.py        setup, serves the cards
   config_flow.py     sensor picker (setup + Configure)
   engine.py          reading sensors, integrating energy & cost, persistence
   calc.py            power-flow maths (no HA dependencies)
   sensor.py          the sensors
-  frontend/home-energy-card.js
+  frontend/          home-energy-card.js, home-price-card.js
   translations/      en, nl
 tests/test_calc.py   unit tests for the flow maths (pytest)
 ```

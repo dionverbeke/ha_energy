@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant, callback
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CARD_URL, DOMAIN, VERSION
+from .const import CARDS, DOMAIN, VERSION
 from .engine import EnergyEngine
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,15 +27,16 @@ type HomeEnergyConfigEntry = ConfigEntry[EnergyEngine]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serve the bundled dashboard card so no separate install is needed."""
+    """Serve the bundled dashboard cards so no separate install is needed."""
     from homeassistant.components.frontend import add_extra_js_url
     from homeassistant.components.http import StaticPathConfig
 
-    card = Path(__file__).parent / "frontend" / "home-energy-card.js"
+    folder = Path(__file__).parent / "frontend"
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(card), False)]
+        [StaticPathConfig(f"/{DOMAIN}/{card}", str(folder / card), False) for card in CARDS]
     )
-    add_extra_js_url(hass, f"{CARD_URL}?v={VERSION}")
+    for card in CARDS:
+        add_extra_js_url(hass, f"/{DOMAIN}/{card}?v={VERSION}")
     websocket_api.async_register_command(hass, _ws_day)
     return True
 

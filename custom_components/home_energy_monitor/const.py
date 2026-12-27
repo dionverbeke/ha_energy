@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 DOMAIN = "home_energy_monitor"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
-CARD_URL = f"/{DOMAIN}/home-energy-card.js"
+CARDS = ("home-energy-card.js", "home-price-card.js")  # in the folder "frontend"
 
 STORAGE_VERSION = 1
 

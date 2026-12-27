@@ -378,6 +378,10 @@ class HousePowerSensor(HomeEnergySensor):
             "battery_soc": e.battery_soc,
             "price_import": e.price_import,
             "price_export": e.price_export,
+            "price_sensors": {
+                "import": e.conf.get(CONF_PRICE_IMPORT),
+                "export": e.conf.get(CONF_PRICE_EXPORT),
+            },
             "currency": e.hass.config.currency,
             "configured": {
                 "solar": e.has_solar,
